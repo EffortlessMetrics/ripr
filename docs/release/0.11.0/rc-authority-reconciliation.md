@@ -40,7 +40,7 @@ channel. This inventory did not download, install or hash channel bytes:
 | [crates.io `ripr`](https://crates.io/api/v1/crates/ripr) | `0.1.0` through `0.10.0`; no 0.11 or RC version. |
 | [PyPI `ripr-rs`](https://pypi.org/pypi/ripr-rs/json) | only `0.11.0a1`; no `rc` version and no stable 0.11. |
 | [npm `@effortlessmetrics/ripr`](https://registry.npmjs.org/@effortlessmetrics%2fripr) | `0.11.0-alpha.1` and `0.11.0-alpha.2`; `latest=0.11.0-alpha.1`, `next=0.11.0-alpha.2`; no `rc` version. |
-| VS Marketplace `EffortlessMetrics.ripr` | `0.10.0`; no 0.11 or RC version. |
+| VS Marketplace `EffortlessMetrics.ripr` | `0.2.0`, `0.3.0`, `0.3.1`, `0.4.0`, `0.5.0`, `0.6.0`, `0.7.0`, `0.8.0` and `0.10.0` in the full `IncludeVersions` inventory re-read at `2026-11-29T08:51:18Z`; no 0.11 or RC version. |
 | [Open VSX `EffortlessMetrics/ripr`](https://open-vsx.org/api/EffortlessMetrics/ripr) | `0.2.0`, `0.3.0`, `0.3.1`, `0.4.0`, `0.5.0`, `0.6.0`, `0.7.0`, `0.8.0` and `0.10.0`; no 0.11 or RC version. |
 
 The npm/PyPI alpha objects are public alpha package metadata, not GitHub RC

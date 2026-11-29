@@ -231,9 +231,28 @@
         "query": "Microsoft Marketplace extensionquery for EffortlessMetrics.ripr",
         "extension": "EffortlessMetrics.ripr",
         "versions": [
+          "0.2.0",
+          "0.3.0",
+          "0.3.1",
+          "0.4.0",
+          "0.5.0",
+          "0.6.0",
+          "0.7.0",
+          "0.8.0",
           "0.10.0"
         ],
-        "rc_versions": []
+        "rc_versions": [],
+        "observed_at": "2026-11-29T08:51:18Z",
+        "request_options": {
+          "api": "https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery",
+          "accept": "application/json;api-version=7.2-preview.1",
+          "filterType": 7,
+          "value": "EffortlessMetrics.ripr",
+          "pageNumber": 1,
+          "pageSize": 100,
+          "flags": 1,
+          "flags_meaning": "IncludeVersions without IncludeLatestVersionOnly"
+        }
       },
       "open_vsx": {
         "url": "https://open-vsx.org/api/EffortlessMetrics/ripr",
