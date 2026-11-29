@@ -1,7 +1,8 @@
 # 0.11 RC authority reconciliation
 
-Observation date: 2026-11-29 UTC, with public inventory captured at
-`2026-11-29T08:40:30Z`. Claim owner:
+Observation date: 2026-11-29 UTC, with the initial public inventory captured
+at `2026-11-29T08:40:30Z`; the VS Marketplace full-version inventory was
+re-read at `2026-11-29T08:51:18Z`. Claim owner:
 [#1847](https://github.com/EffortlessMetrics/ripr/issues/1847).
 This is the successor to the 2026-10-13 dated observation, not a retargeting of
 that old receipt; the prior record remains in Git history under its original
