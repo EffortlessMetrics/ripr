@@ -175,12 +175,13 @@ packet:
    ancestry/candidate/channel/subject/workflow preconditions still apply under
    the current graph. Reconcile incompatible preconditions through
    #1606/#1632; an absent public tag does not make old authority executable.
-4. If any different RC ref is proposed, obtain a **new explicit exact
-   owner/channel ruling**, then instantiate it through the canonical
-   #1651/#1652 packet/event path and produce the renewed generation,
-   qualification, ship, activation and optional cohort records above.
-   Tentative RC2 intent and parser acceptance are insufficient. No automatic
-   increment or fallback exists.
+4. If any different RC ref is proposed for publication, first establish the
+   exact integrated candidate, generation, qualification, consumer verdict
+   and #1469 ship packet. Then obtain a **new explicit exact owner/channel
+   ruling** and instantiate it through the canonical #1651/#1652 packet/event
+   path. Activation consumes those frozen inputs; optional cohort renewal
+   follows its own contract. Tentative RC2 intent and parser acceptance are
+   insufficient. No automatic increment or fallback exists.
 5. Only the correct external-action owner may consume terminal exact inputs
    through the existing #1651→#1652→#1646/#1644 transaction. This task performs
    no tag, release, asset, registry, marketplace, credential or permissions
