@@ -157,6 +157,28 @@ pub(crate) fn validate(preflight: &Value) -> Result<(), String> {
     admitted(preflight).map(|_| ())
 }
 
+/// Bind the existing native acceptance to the staged public subject. This is
+/// retained-byte validation; live consumers must still call `revalidate`.
+pub(crate) fn bind_staged_subject(
+    preflight: &Value,
+    public_base: &str,
+    candidate: &str,
+    tree: &str,
+    qualification_decision: &str,
+) -> Result<(), String> {
+    let receipt = admitted(preflight)?;
+    if preflight.get("source_parent").and_then(Value::as_str) != Some(public_base)
+        || receipt.subject.candidate_sha != candidate
+        || receipt.subject.candidate_tree != tree
+        || receipt.qualification.reference != qualification_decision
+    {
+        return Err(
+            "native handoff P/S/T or qualification decision differs from staged subject".into(),
+        );
+    }
+    Ok(())
+}
+
 fn admitted(preflight: &Value) -> Result<Receipt, String> {
     if preflight.get("schema").and_then(Value::as_str) != Some("ripr.source_promotion_preflight.v2")
     {

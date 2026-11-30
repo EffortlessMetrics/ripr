@@ -93,6 +93,14 @@ fn composition_gate_is_base_owned_read_only_pull_request_target_without_skip_tra
             ));
         }
     }
+    let verification_step = workflow
+        .split_once("- name: Verify promotion merge composition from trusted base script")
+        .and_then(|(_, rest)| rest.split_once("- name: Upload trusted composition receipt"))
+        .map(|(step, _)| step)
+        .ok_or("native verification step boundaries missing")?;
+    if !verification_step.contains("GH_TOKEN: ${{ github.token }}") {
+        return Err("native acceptance reader lacks the read-only workflow token".into());
+    }
     Ok(())
 }
 

@@ -368,13 +368,19 @@ class CompositionTests(unittest.TestCase):
 
     def test_staged_packet_consumer_verifies_digests_and_invokes_verifier(self) -> None:
         args_log = self.root / 'verifier-args.txt'
+        preflight_log = self.root / 'verifier-preflight.sha256'
         stub = self.root / 'stub-verifier.sh'
         stub.write_text(
-            f'#!/usr/bin/env bash\nprintf "%s\\n" "$@" > "{args_log}"\nexit 0\n',
+            f'#!/usr/bin/env bash\nset -eu\nprintf "%s\\n" "$@" > "{args_log}"\n'
+            'while (( $# )); do\n'
+            f'  if [[ "$1" == --native-preflight ]]; then sha256sum "$2" > "{preflight_log}"; fi\n'
+            '  shift\ndone\nexit 0\n',
             encoding='utf-8',
         )
         stub.chmod(0o755)
-        pkt_bytes = b'{"schema":"ripr.staged_source_promotion_packet.v1"}\n'
+        pkt_bytes = b'{"schema":"ripr.staged_source_promotion_packet.v2"}\n'
+        # A legacy flat receipt is a decoy. The production call must consume
+        # the exact retained native preflight, not this convenient summary.
         rec_bytes = b'{"schema":"ripr.swarm_qualification_receipt.v1"}\n'
         base = self.root / 'docs/release/source-promotion'
         base.mkdir(parents=True, exist_ok=True)
@@ -398,6 +404,10 @@ class CompositionTests(unittest.TestCase):
         self.assertIn(('--expected-s', self.s), flag_pairs)
         self.assertIn(('--expected-k', self.k), flag_pairs)
         self.assertIn(('--expected-t', self.t), flag_pairs)
+        self.assertIn('--native-preflight', recorded)
+        self.assertNotIn('--qualification-receipt', recorded)
+        self.assertEqual(preflight_log.read_text().split()[0],
+                         self.inputs['preflight_sha256'])
 
     def test_staged_packet_consumer_fails_closed_when_verifier_rejects(self) -> None:
         stub = self.root / 'reject-verifier.sh'
