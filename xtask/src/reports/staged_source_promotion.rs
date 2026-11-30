@@ -1485,12 +1485,11 @@ mod tests {
             git_fixture_cmd(&repo, &["rev-parse", &format!("{t}:docs/PUBLIC_NOTICE.md")])?;
         let renamed_sha = git_fixture_cmd(&repo, &["rev-parse", &format!("{t}:docs/RENAMED.md")])?;
 
-        let mut receipt =
-            super::super::source_promotion_acceptance::tests::fixture_for_candidate(
-                &s,
-                &t,
-                &format!("refs/tags/ripr-release-0.11.0-{s}"),
-            )?;
+        let mut receipt = super::super::source_promotion_acceptance::tests::fixture_for_candidate(
+            &s,
+            &t,
+            &format!("refs/tags/ripr-release-0.11.0-{s}"),
+        )?;
         receipt["source_parent"] = serde_json::json!(p);
         receipt["mode"] = serde_json::json!("fast_forward");
         receipt["dry_merge"] = serde_json::json!({"preview_tree": t});
@@ -1863,12 +1862,7 @@ mod tests {
         spoofed.inventory.survivors.pop();
         spoofed.inventory.public_survivors_sha256 =
             compute_survivors_digest(&spoofed.inventory.survivors)?;
-        let v = evaluate_fixture(
-            &spoofed,
-            &subject_of(&spoofed),
-            &receipt_path,
-            &repo,
-        );
+        let v = evaluate_fixture(&spoofed, &subject_of(&spoofed), &receipt_path, &repo);
         assert_eq!(v.status, "rejected");
         assert_eq!(v.phase, "git_inventory");
         assert!(v.reason.contains("docs/OBSOLETE.md"), "{v:?}");

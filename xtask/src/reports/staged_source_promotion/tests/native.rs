@@ -31,8 +31,7 @@ fn retain(
 }
 
 #[test]
-fn native_staged_positive_reads_each_owner_and_retains_subject_denominator()
--> Result<(), String> {
+fn native_staged_positive_reads_each_owner_and_retains_subject_denominator() -> Result<(), String> {
     let (fixture, packet, path) = build_real_git_fixture("native-staged-positive")?;
     let repo = fixture.root.join("repo");
     let retained = read_preflight(&path)?;
@@ -77,11 +76,19 @@ fn native_staged_retained_rows_and_original_bytes_cannot_be_replaced_by_summarie
         "admitted"
     );
     for (pointer, value, reason) in [
-        ("/acceptance/rows", json!([]), "omits or changes required rows"),
+        (
+            "/acceptance/rows",
+            json!([]),
+            "omits or changes required rows",
+        ),
         ("/acceptance/rows/0/skipped", json!(1), "is incomplete"),
         ("/acceptance/rows/0/selected", json!(0), "is incomplete"),
         ("/acceptance/rows/0/executed", json!(2), "is incomplete"),
-        ("/acceptance/manifest_bytes", json!("20"), "manifest differs"),
+        (
+            "/acceptance/manifest_bytes",
+            json!("20"),
+            "manifest differs",
+        ),
         (
             "/acceptance/qualification_bundle_bytes",
             json!("20"),
@@ -126,7 +133,10 @@ fn native_staged_retained_rows_and_original_bytes_cannot_be_replaced_by_summarie
     let bound = retain(&packet, &path, &legacy)?;
     let verdict = evaluate_fixture(&bound, &subject(&bound), &path, &repo);
     assert_eq!(verdict.status, "rejected", "{verdict:?}");
-    assert!(verdict.reason.contains("requires preflight v2"), "{verdict:?}");
+    assert!(
+        verdict.reason.contains("requires preflight v2"),
+        "{verdict:?}"
+    );
     Ok(())
 }
 
@@ -157,7 +167,9 @@ fn native_staged_valid_foreign_subject_or_decision_cannot_satisfy_exact_public_b
         assert_eq!(verdict.status, "rejected", "{verdict:?}");
         assert_eq!(verdict.phase, "native_handoff_acceptance");
         assert!(
-            verdict.reason.contains("P/S/T or qualification decision differs"),
+            verdict
+                .reason
+                .contains("P/S/T or qualification decision differs"),
             "{verdict:?}"
         );
     }
@@ -167,7 +179,9 @@ fn native_staged_valid_foreign_subject_or_decision_cannot_satisfy_exact_public_b
     let verdict = evaluate_fixture(&bound, &subject(&bound), &path, &repo);
     assert_eq!(verdict.status, "rejected", "{verdict:?}");
     assert!(
-        verdict.reason.contains("P/S/T or qualification decision differs"),
+        verdict
+            .reason
+            .contains("P/S/T or qualification decision differs"),
         "{verdict:?}"
     );
 
@@ -184,8 +198,7 @@ fn native_staged_valid_foreign_subject_or_decision_cannot_satisfy_exact_public_b
 }
 
 #[test]
-fn native_staged_currentness_requires_live_identity_trust_and_exact_bodies()
--> Result<(), String> {
+fn native_staged_currentness_requires_live_identity_trust_and_exact_bodies() -> Result<(), String> {
     let (fixture, packet, path) = build_real_git_fixture("native-staged-current")?;
     let repo = fixture.root.join("repo");
     let retained = read_preflight(&path)?;
@@ -224,7 +237,11 @@ fn native_staged_currentness_requires_live_identity_trust_and_exact_bodies()
         );
     }
     for (field, replacement, reason) in [
-        ("author_association", json!("NONE"), "issuer or raw body digest"),
+        (
+            "author_association",
+            json!("NONE"),
+            "issuer or raw body digest",
+        ),
         ("id", json!(9999), "identity/location differs"),
         (
             "issue_url",

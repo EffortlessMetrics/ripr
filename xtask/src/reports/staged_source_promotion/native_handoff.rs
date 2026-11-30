@@ -17,8 +17,12 @@ pub(super) fn read_and_bind(
 ) -> Result<Value, (String, String)> {
     let phase = "native_handoff_custody";
     let custody = |reason: String| (phase.to_string(), reason);
-    let meta = fs::symlink_metadata(path)
-        .map_err(|error| custody(format!("inspect native preflight {}: {error}", path.display())))?;
+    let meta = fs::symlink_metadata(path).map_err(|error| {
+        custody(format!(
+            "inspect native preflight {}: {error}",
+            path.display()
+        ))
+    })?;
     if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > MAX_PREFLIGHT_BYTES {
         return Err(custody(
             "native preflight must be a bounded regular non-symlink file".into(),
