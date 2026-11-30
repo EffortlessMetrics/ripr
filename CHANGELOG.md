@@ -34,6 +34,13 @@ qualification and publication histories.
 
 ## Unreleased
 
+- Bind staged source-promotion admission to the existing complete native-v2
+  handoff validator and current GitHub acceptance decisions. Staged packet and
+  verdict v2 consume the original preflight bytes, retain the full required-row
+  denominator, and reject the historical flat count receipt. Actual source
+  proposition acceptance and protected current-base enforcement remain separate
+  (#1627, #1771).
+
 - Reject malformed event head refs and duplicate JSON keys in both source-promotion
   sidecars before binding composition identities. Python 3 is required only for
   promotion validation; valid ordinary routing remains independent of Python (#1893).

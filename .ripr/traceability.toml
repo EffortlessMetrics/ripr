@@ -6725,6 +6725,10 @@ tests = [
   "xtask/src/reports/staged_source_promotion.rs::tests::inventory_survivor_mode_and_nested_import_negatives_fail_closed",
   "xtask/src/reports/staged_source_promotion.rs::tests::duplicate_json_keys_outer_and_nested_are_rejected",
   "xtask/src/reports/staged_source_promotion.rs::tests::independent_receipt_and_real_git_verification_admits_and_rejects_adversaries",
+  "xtask/src/reports/staged_source_promotion/tests/native.rs::native_staged_positive_reads_each_owner_and_retains_subject_denominator",
+  "xtask/src/reports/staged_source_promotion/tests/native.rs::native_staged_retained_rows_and_original_bytes_cannot_be_replaced_by_summaries",
+  "xtask/src/reports/staged_source_promotion/tests/native.rs::native_staged_valid_foreign_subject_or_decision_cannot_satisfy_exact_public_binding",
+  "xtask/src/reports/staged_source_promotion/tests/native.rs::native_staged_currentness_requires_live_identity_trust_and_exact_bodies",
   "xtask/tests/staged_promotion_workflow.rs::composition_gate_is_base_owned_read_only_pull_request_target_without_skip_trap",
 ]
 fixtures = [
@@ -6738,6 +6742,8 @@ code = [
   ".github/workflows/source-promotion-admission.yml",
   ".github/scripts/source-promotion-composition.sh",
   "xtask/src/reports/staged_source_promotion.rs",
+  "xtask/src/reports/staged_source_promotion/native_handoff.rs",
+  "xtask/src/reports/source_promotion_acceptance.rs",
   "xtask/src/reports/source_promotion_admission_workflow.rs",
   "xtask/src/reports/source_promotion_admission_fixture.rs",
   "xtask/src/command.rs",

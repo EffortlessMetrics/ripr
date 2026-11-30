@@ -101,6 +101,13 @@ value_context|function_argument|Activation value context.
 value_context|return_value|Activation value context.
 value_context|table_row|Activation value context.
 value_context|unknown|Activation value context.
+source_promotion_staged_schema|ripr.staged_source_promotion_packet.v2|Staged P/S/T/K/A and complete native handoff binding input.
+source_promotion_staged_schema|ripr.staged_source_promotion_verdict.v2|Staged native handoff and Git admission verdict.
+source_promotion_staged_status|admitted|Complete native handoff, current decisions and actual Git subject verified; no protected-operation authority.
+source_promotion_staged_status|packet_consistent|Packet self-consistency only; native acceptance and actual Git verification remain unestablished.
+source_promotion_staged_status|rejected|Staged subject, native acceptance, currentness, custody or Git inventory refused.
+source_promotion_staged_scope|packet_self_consistency_only|No independent native decision or actual Git claim.
+source_promotion_staged_scope|independent_native_handoff_and_git_verified|Full native handoff, live native acceptance snapshot and Git geometry/inventory verified.
 source_promotion_resolved_tree_schema|ripr.source_promotion_resolved_tree_validation.v1|Canonical source-trusted reviewed-tree validation receipt schema.
 source_promotion_resolved_tree_status|rejected|Reviewed tree is ineligible for direct-J construction.
 source_promotion_resolved_tree_status|validated|Every required source-governed command passed for the exact bound tree and sidecars.
