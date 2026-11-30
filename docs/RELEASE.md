@@ -82,11 +82,13 @@ failure that prevents a required survivor or release contract. Main movement
 alone never repins.
 
 The ship packet is evidence, not authorization. GitHub-only public RC authority
-is the exact source `#1606` owner ruling consumed by `#1632/#1634`; a different
-ref requires a new explicit ruling. Source issue `#1470` separately owns stable
-channel and secret authorization. Neither grants authority for a cut or a
-different channel by implication. Re-baseline 0.11.1 only after 0.11.0 publication
-and closeout; merged current-head work belongs to 0.11.0 rather than 0.11.1.
+must instantiate the exact source `#1606` owner ruling through the canonical
+`#1651/#1652` packet/event path consumed by `#1632/#1634`; the prose ruling is
+policy, not runtime workflow input. A different ref requires a new explicit
+ruling. Source issue `#1470` separately owns stable channel and secret
+authorization. Neither grants authority for a cut or a different channel by
+implication. Re-baseline 0.11.1 only after 0.11.0 publication and closeout;
+merged current-head work belongs to 0.11.0 rather than 0.11.1.
 
 The release claims must be regenerated from the selected tree. Distinguish
 commands actually executed, evidence emitted, and any `RepairReceiptV2`

@@ -1,10 +1,20 @@
 {
   "record_kind": "dated_public_observation_not_activation",
-  "observed_on": "2026-10-13",
+  "observed_on": "2026-11-29",
+  "observed_at": "2026-11-29T08:40:30Z",
   "repository": "EffortlessMetrics/ripr",
-  "source_head": "9c1ab075b392e34e3dc71377900dbef5a6676363",
-  "source_tree": "8c186b53626067c3cdb5229f1f950326605b17e2",
+  "source_head": "352f9d796ff5d9377fd5bc711444d509f22f78f7",
+  "source_tree": "ea1d2a5c7dc78fe75bacd029af86e9b84528e33c",
   "observed_source_product": "0.11.0-alpha.2",
+  "swarm_observation": {
+    "repository": "EffortlessMetrics/ripr-swarm",
+    "main_head": "3817245c4b73ccd40ae73a276789c8d4a1b370e5",
+    "main_tree": "0dbc4523f1d2a02692828afb2175c2b3f7860c52",
+    "observed_workspace_product": "0.11.0",
+    "observed_editor_package_product": "0.11.0",
+    "release_pin": false,
+    "candidate_selection": "not_established"
+  },
   "queries": {
     "tag_refs": {
       "url": "https://api.github.com/repos/EffortlessMetrics/ripr/git/refs/tags",
@@ -77,7 +87,8 @@
           "draft": false,
           "prerelease": false,
           "published_at": "2026-06-15T17:26:17Z",
-          "url": "https://github.com/EffortlessMetrics/ripr/releases/tag/v0.10.0"
+          "url": "https://github.com/EffortlessMetrics/ripr/releases/tag/v0.10.0",
+          "asset_count": 13
         },
         {
           "id": 337607723,
@@ -85,7 +96,8 @@
           "draft": false,
           "prerelease": false,
           "published_at": "2026-06-11T01:09:25Z",
-          "url": "https://github.com/EffortlessMetrics/ripr/releases/tag/v0.9.0"
+          "url": "https://github.com/EffortlessMetrics/ripr/releases/tag/v0.9.0",
+          "asset_count": 13
         },
         {
           "id": 333399516,
@@ -93,7 +105,8 @@
           "draft": false,
           "prerelease": false,
           "published_at": "2026-06-02T22:03:24Z",
-          "url": "https://github.com/EffortlessMetrics/ripr/releases/tag/v0.8.0"
+          "url": "https://github.com/EffortlessMetrics/ripr/releases/tag/v0.8.0",
+          "asset_count": 13
         },
         {
           "id": 326340678,
@@ -101,7 +114,8 @@
           "draft": false,
           "prerelease": false,
           "published_at": "2026-05-20T23:45:59Z",
-          "url": "https://github.com/EffortlessMetrics/ripr/releases/tag/v0.7.0"
+          "url": "https://github.com/EffortlessMetrics/ripr/releases/tag/v0.7.0",
+          "asset_count": 13
         },
         {
           "id": 324113400,
@@ -109,7 +123,8 @@
           "draft": false,
           "prerelease": false,
           "published_at": "2026-05-18T07:50:45Z",
-          "url": "https://github.com/EffortlessMetrics/ripr/releases/tag/v0.6.0"
+          "url": "https://github.com/EffortlessMetrics/ripr/releases/tag/v0.6.0",
+          "asset_count": 13
         },
         {
           "id": 320192885,
@@ -117,7 +132,8 @@
           "draft": false,
           "prerelease": false,
           "published_at": "2026-05-10T21:21:55Z",
-          "url": "https://github.com/EffortlessMetrics/ripr/releases/tag/v0.5.0"
+          "url": "https://github.com/EffortlessMetrics/ripr/releases/tag/v0.5.0",
+          "asset_count": 13
         },
         {
           "id": 319032072,
@@ -125,7 +141,8 @@
           "draft": false,
           "prerelease": false,
           "published_at": "2026-05-07T15:48:02Z",
-          "url": "https://github.com/EffortlessMetrics/ripr/releases/tag/v0.4.0"
+          "url": "https://github.com/EffortlessMetrics/ripr/releases/tag/v0.4.0",
+          "asset_count": 13
         },
         {
           "id": 318731954,
@@ -133,7 +150,8 @@
           "draft": false,
           "prerelease": false,
           "published_at": "2026-05-07T03:15:23Z",
-          "url": "https://github.com/EffortlessMetrics/ripr/releases/tag/v0.3.1"
+          "url": "https://github.com/EffortlessMetrics/ripr/releases/tag/v0.3.1",
+          "asset_count": 13
         },
         {
           "id": 316727171,
@@ -141,7 +159,8 @@
           "draft": false,
           "prerelease": false,
           "published_at": "2026-05-02T17:12:55Z",
-          "url": "https://github.com/EffortlessMetrics/ripr/releases/tag/v0.3.0"
+          "url": "https://github.com/EffortlessMetrics/ripr/releases/tag/v0.3.0",
+          "asset_count": 13
         },
         {
           "id": 316399441,
@@ -149,7 +168,8 @@
           "draft": false,
           "prerelease": false,
           "published_at": "2026-05-01T14:01:57Z",
-          "url": "https://github.com/EffortlessMetrics/ripr/releases/tag/v0.2.0"
+          "url": "https://github.com/EffortlessMetrics/ripr/releases/tag/v0.2.0",
+          "asset_count": 13
         },
         {
           "id": 316363955,
@@ -157,19 +177,164 @@
           "draft": false,
           "prerelease": false,
           "published_at": "2026-05-01T11:35:36Z",
-          "url": "https://github.com/EffortlessMetrics/ripr/releases/tag/v0.1.0"
+          "url": "https://github.com/EffortlessMetrics/ripr/releases/tag/v0.1.0",
+          "asset_count": 0
         }
       ]
     },
     "matching_011_tags": {
       "url": "https://api.github.com/repos/EffortlessMetrics/ripr/git/matching-refs/tags/v0.11.0",
       "result": []
+    },
+    "public_distribution_metadata": {
+      "limit": "metadata inventory only; no artifact bytes downloaded, installed or hash-verified",
+      "crates_io": {
+        "url": "https://crates.io/api/v1/crates/ripr",
+        "package": "ripr",
+        "versions": [
+          "0.10.0",
+          "0.9.0",
+          "0.8.0",
+          "0.7.0",
+          "0.6.0",
+          "0.5.0",
+          "0.4.0",
+          "0.3.1",
+          "0.3.0",
+          "0.2.0",
+          "0.1.0"
+        ],
+        "rc_versions": []
+      },
+      "pypi": {
+        "url": "https://pypi.org/pypi/ripr-rs/json",
+        "project": "ripr-rs",
+        "versions": [
+          "0.11.0a1"
+        ],
+        "rc_versions": []
+      },
+      "npm": {
+        "url": "https://registry.npmjs.org/@effortlessmetrics%2fripr",
+        "package": "@effortlessmetrics/ripr",
+        "dist_tags": {
+          "next": "0.11.0-alpha.2",
+          "latest": "0.11.0-alpha.1"
+        },
+        "versions": [
+          "0.11.0-alpha.1",
+          "0.11.0-alpha.2"
+        ],
+        "rc_versions": []
+      },
+      "vs_marketplace": {
+        "query": "Microsoft Marketplace extensionquery for EffortlessMetrics.ripr",
+        "extension": "EffortlessMetrics.ripr",
+        "versions": [
+          "0.2.0",
+          "0.3.0",
+          "0.3.1",
+          "0.4.0",
+          "0.5.0",
+          "0.6.0",
+          "0.7.0",
+          "0.8.0",
+          "0.10.0"
+        ],
+        "rc_versions": [],
+        "observed_at": "2026-11-29T08:51:18Z",
+        "request_options": {
+          "api": "https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery",
+          "accept": "application/json;api-version=7.2-preview.1",
+          "filterType": 7,
+          "value": "EffortlessMetrics.ripr",
+          "pageNumber": 1,
+          "pageSize": 100,
+          "flags": 1,
+          "flags_meaning": "IncludeVersions without IncludeLatestVersionOnly"
+        }
+      },
+      "open_vsx": {
+        "url": "https://open-vsx.org/api/EffortlessMetrics/ripr",
+        "extension": "EffortlessMetrics/ripr",
+        "versions": [
+          "0.2.0",
+          "0.3.0",
+          "0.3.1",
+          "0.4.0",
+          "0.5.0",
+          "0.6.0",
+          "0.7.0",
+          "0.8.0",
+          "0.10.0"
+        ],
+        "rc_versions": []
+      }
+    }
+  },
+  "prior_rc_receipt_review": {
+    "github_issue_searches": [
+      {
+        "query": "repo:EffortlessMetrics/ripr \"PUBLIC_RC_PUBLISHED\"",
+        "result": "only the #1632 state/contract text matched; no terminal public-RC publication receipt was found"
+      },
+      {
+        "query": "repo:EffortlessMetrics/ripr \"RC1 published\"",
+        "result": "only #1847 matched, as a warning against making that unsupported claim"
+      },
+      {
+        "query": "repo:EffortlessMetrics/ripr \"publication receipt\" \"rc.1\"",
+        "result": "open contract/authority issues matched; no terminal receipt for an actually published RC1 was found"
+      }
+    ],
+    "terminal_public_rc_publication_receipts": [],
+    "terminal_public_rc_verification_receipts": [],
+    "historical_private_qualification": {
+      "candidate": "bf39b6184c11fb1fabf6d1843cfec17e76a3349f",
+      "evidence_comment": "https://github.com/EffortlessMetrics/ripr/issues/1578#issuecomment-5695500204",
+      "nonterminal_clarification": "https://github.com/EffortlessMetrics/ripr/issues/1578#issuecomment-5703069687",
+      "classification": "useful private baseline evidence only; not terminal #1578 qualification and not a public RC receipt"
+    },
+    "current_contracts": {
+      "1632": "public RC and independent public verification remain mandatory; the five-case cohort is optional maturity evidence",
+      "1634": "exact GitHub-only RC publication remains open; the November 11 correction removes cohort receipt as a required activation input",
+      "1635": "independent public-byte/install verification remains open",
+      "1636": "governed cohort execution is post-RC adoption evidence, not stable admission",
+      "1637": "stable decision consumes exact same-candidate publication and verification; cohort absence is not itself a hold",
+      "1469": "eventual immutable ship packet must describe the bounded qualified product, complete package set, exact product evidence, blockers/residuals and per-channel publication plan; the November 11 delta is a requirement update, not the packet"
+    }
+  },
+  "selection_frontier": {
+    "swarm_selection": {
+      "issue": "https://github.com/EffortlessMetrics/ripr-swarm/issues/2766",
+      "observed_comment": "https://github.com/EffortlessMetrics/ripr-swarm/issues/2766#issuecomment-7217553481",
+      "stage": "scope_pending",
+      "selected_candidate_sha": null,
+      "hard_cut_admission": "not activated"
+    },
+    "freeze_readiness": {
+      "issue": "https://github.com/EffortlessMetrics/ripr-swarm/issues/1609",
+      "observed_comment": "https://github.com/EffortlessMetrics/ripr-swarm/issues/1609#issuecomment-7075818108",
+      "state": "not_ready",
+      "selected_candidate_sha": null
+    },
+    "candidate_qualification": {
+      "issue": "https://github.com/EffortlessMetrics/ripr-swarm/issues/2769",
+      "observed_comment": "https://github.com/EffortlessMetrics/ripr-swarm/issues/2769#issuecomment-7247064087",
+      "state": "nonpublishing rehearsal only; not frozen-candidate qualification"
     }
   },
   "historical_conditional_ruling": {
     "ref": "refs/tags/v0.11.0-rc.1",
     "url": "https://github.com/EffortlessMetrics/ripr/issues/1606#issuecomment-5465404692",
-    "exercised_by_this_record": false
+    "exercised_by_this_record": false,
+    "current_applicability": "not established against the fresh public-swarm-public graph or a current exact ship packet"
+  },
+  "canonical_authorization_packet_contract": {
+    "issue": "https://github.com/EffortlessMetrics/ripr/issues/1651",
+    "state": "implementation contract active; canonical packet machinery remains to be carried into source and bound to exact runtime identities",
+    "live_exact_packet_posted": false,
+    "current_rc_ref_reconciliation_owner": "#1847/#1632"
   },
   "tentative_intent": {
     "ref": "refs/tags/v0.11.0-rc.2",
@@ -178,16 +343,22 @@
   },
   "controller_hold": {
     "url": "https://github.com/EffortlessMetrics/ripr-swarm/issues/2379#issuecomment-6121797869",
-    "state": "do_not_cut_yet"
+    "state": "do_not_cut_yet",
+    "current_selection_state": "scope_pending; no frozen candidate selected"
   },
   "selected_release_ref": null,
   "frozen_candidate": null,
   "final_package_qualification": "not_established",
+  "planned_next_action": {
+    "disposition": "hold",
+    "conditional_handoff": "#1606/#1632/#1469 must first produce the exact integrated candidate, qualification, consumer verdict and ship packet; then select either demonstrated-applicable rc.1 authority or request a new explicit exact ruling for any other ref"
+  },
   "disposition": "hold",
   "claim_limits": [
-    "API inventory observation only; no public-byte download or hash",
-    "No registry or marketplace inventory observed",
-    "No cut/version/ref selected; no publication authority granted",
-    "Historical receipts remain bound to their original subjects"
+    "API and registry metadata inventory only; no public-byte download, install or hash verification",
+    "No cut/version/ref selected; no publication authority granted or exercised",
+    "Historical receipts remain bound to their original subjects",
+    "The presence of npm/PyPI alpha prereleases is not evidence of a GitHub RC or stable release",
+    "Swarm main and public main are observations, not release pins"
   ]
 }

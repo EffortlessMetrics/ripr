@@ -48,7 +48,8 @@ Every command is marked:
   registry, marketplace, or other external state. Public artifact, tag,
   release, and store operations require exact channel authorization: GitHub-only
   public RC through the source [#1606](https://github.com/EffortlessMetrics/ripr/issues/1606)
-  ruling and [#1634](https://github.com/EffortlessMetrics/ripr/issues/1634), stable
+  ruling instantiated as a canonical #1651/#1652 packet/event and consumed by
+  [#1634](https://github.com/EffortlessMetrics/ripr/issues/1634), stable
   channels through [#1470](https://github.com/EffortlessMetrics/ripr/issues/1470);
   control-plane ref and policy operations require owner approval and a receipt.
 
