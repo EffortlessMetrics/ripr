@@ -79,7 +79,7 @@ fn native_staged_retained_rows_and_original_bytes_cannot_be_replaced_by_summarie
         (
             "/acceptance/rows",
             json!([]),
-            "omits or changes required rows",
+            "handoff qualification denominator is invalid",
         ),
         ("/acceptance/rows/0/skipped", json!(1), "is incomplete"),
         ("/acceptance/rows/0/selected", json!(0), "is incomplete"),

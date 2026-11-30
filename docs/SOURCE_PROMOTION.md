@@ -192,8 +192,9 @@ cargo xtask source-promotion verify-staged-packet \
   --expected-k "$K" --expected-t "$T" --out "$VERDICT_DIR"
 ```
 
-Without the complete independent-verification argument set, packet inspection
-returns only `packet_consistent`. Successful independent verification returns
+When no independent-verification arguments are supplied, packet inspection
+returns only `packet_consistent`. A partial argument set is rejected.
+Successful independent verification returns
 `ripr.staged_source_promotion_verdict.v2`, status `admitted`, scope
 `independent_native_handoff_and_git_verified`. The legacy staged packet v1 and
 flat `ripr.swarm_qualification_receipt.v1` are rejected by this admission;
