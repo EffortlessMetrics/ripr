@@ -1757,12 +1757,18 @@ mod tests {
         };
         assert!(err.contains("duplicate JSON object key: schema"), "{err}");
 
-        let nested_dup =
-            valid_json.replacen("\"stale\":false", "\"stale\":true,\"stale\":false", 1);
+        let receipt = &packet.qualification.receipt_sha256;
+        let field = format!("\"receipt_sha256\":\"{receipt}\"");
+        assert_eq!(valid_json.matches(field.as_str()).count(), 1);
+        let nested_dup = valid_json.replacen(field.as_str(), &format!("{field},{field}"), 1);
+        assert_ne!(nested_dup, valid_json);
         let Err(err) = parse_staged_promotion_packet(&nested_dup) else {
             return Err("nested duplicate key must be rejected".to_string());
         };
-        assert!(err.contains("duplicate JSON object key: stale"), "{err}");
+        assert!(
+            err.contains("duplicate JSON object key: receipt_sha256"),
+            "{err}"
+        );
         Ok(())
     }
 
