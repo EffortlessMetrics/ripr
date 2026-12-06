@@ -1,15 +1,15 @@
 {
   "record_kind": "dated_public_observation_not_activation",
-  "observed_on": "2026-11-29",
-  "observed_at": "2026-11-29T08:40:30Z",
+  "observed_on": "2026-12-06",
+  "observed_at": "2026-12-06T09:47:27Z",
   "repository": "EffortlessMetrics/ripr",
-  "source_head": "352f9d796ff5d9377fd5bc711444d509f22f78f7",
-  "source_tree": "ea1d2a5c7dc78fe75bacd029af86e9b84528e33c",
+  "source_head": "17006048317251e29e663406ff09f02eb383cd81",
+  "source_tree": "3cf67ea824eea48c2898d9adf0458e79fab1173c",
   "observed_source_product": "0.11.0-alpha.2",
   "swarm_observation": {
     "repository": "EffortlessMetrics/ripr-swarm",
-    "main_head": "3817245c4b73ccd40ae73a276789c8d4a1b370e5",
-    "main_tree": "0dbc4523f1d2a02692828afb2175c2b3f7860c52",
+    "main_head": "b1d89eb02dd1776b878104ff8497412e52fbc0fb",
+    "main_tree": "3c5757e1ac8a66b21e782f8fca524147b9299ee4",
     "observed_workspace_product": "0.11.0",
     "observed_editor_package_product": "0.11.0",
     "release_pin": false,
@@ -192,17 +192,17 @@
         "url": "https://crates.io/api/v1/crates/ripr",
         "package": "ripr",
         "versions": [
-          "0.10.0",
-          "0.9.0",
-          "0.8.0",
-          "0.7.0",
-          "0.6.0",
-          "0.5.0",
-          "0.4.0",
-          "0.3.1",
-          "0.3.0",
+          "0.1.0",
           "0.2.0",
-          "0.1.0"
+          "0.3.0",
+          "0.3.1",
+          "0.4.0",
+          "0.5.0",
+          "0.6.0",
+          "0.7.0",
+          "0.8.0",
+          "0.9.0",
+          "0.10.0"
         ],
         "rc_versions": []
       },
@@ -242,7 +242,7 @@
           "0.10.0"
         ],
         "rc_versions": [],
-        "observed_at": "2026-11-29T08:51:18Z",
+        "observed_at": "2026-12-06T09:47:27Z",
         "request_options": {
           "api": "https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery",
           "accept": "application/json;api-version=7.2-preview.1",
@@ -276,14 +276,17 @@
     "github_issue_searches": [
       {
         "query": "repo:EffortlessMetrics/ripr \"PUBLIC_RC_PUBLISHED\"",
+        "total_count": 1,
         "result": "only the #1632 state/contract text matched; no terminal public-RC publication receipt was found"
       },
       {
         "query": "repo:EffortlessMetrics/ripr \"RC1 published\"",
+        "total_count": 1,
         "result": "only #1847 matched, as a warning against making that unsupported claim"
       },
       {
         "query": "repo:EffortlessMetrics/ripr \"publication receipt\" \"rc.1\"",
+        "total_count": 23,
         "result": "open contract/authority issues matched; no terminal receipt for an actually published RC1 was found"
       }
     ],
@@ -301,27 +304,38 @@
       "1635": "independent public-byte/install verification remains open",
       "1636": "governed cohort execution is post-RC adoption evidence, not stable admission",
       "1637": "stable decision consumes exact same-candidate publication and verification; cohort absence is not itself a hold",
-      "1469": "eventual immutable ship packet must describe the bounded qualified product, complete package set, exact product evidence, blockers/residuals and per-channel publication plan; the November 11 delta is a requirement update, not the packet"
+      "1469": "eventual immutable ship packet must describe the bounded qualified product; swarm #16699 landed only the bounded authenticated publication-input reader, creates no write capability, and leaves full #1469/#1646 acceptance and final-candidate qualification open"
     }
   },
   "selection_frontier": {
     "swarm_selection": {
       "issue": "https://github.com/EffortlessMetrics/ripr-swarm/issues/2766",
-      "observed_comment": "https://github.com/EffortlessMetrics/ripr-swarm/issues/2766#issuecomment-7217553481",
+      "observed_comment": "https://github.com/EffortlessMetrics/ripr-swarm/issues/2766#issuecomment-7389230388",
+      "observed_at": "2026-12-03T19:09:10Z",
       "stage": "scope_pending",
       "selected_candidate_sha": null,
-      "hard_cut_admission": "not activated"
+      "hard_cut_admission": "not activated",
+      "readback": "December 3 readback: no product M selected, no captured PR roster, and only schema-convergence/release-docs pending; no cut admitted"
     },
     "freeze_readiness": {
       "issue": "https://github.com/EffortlessMetrics/ripr-swarm/issues/1609",
       "observed_comment": "https://github.com/EffortlessMetrics/ripr-swarm/issues/1609#issuecomment-7075818108",
+      "observed_at": "2026-11-22T07:16:37Z",
       "state": "not_ready",
       "selected_candidate_sha": null
     },
     "candidate_qualification": {
       "issue": "https://github.com/EffortlessMetrics/ripr-swarm/issues/2769",
-      "observed_comment": "https://github.com/EffortlessMetrics/ripr-swarm/issues/2769#issuecomment-7247064087",
-      "state": "nonpublishing rehearsal only; not frozen-candidate qualification"
+      "observed_comment": "https://github.com/EffortlessMetrics/ripr-swarm/issues/2769#issuecomment-7367194668",
+      "observed_at": "2026-12-03T04:02:10Z",
+      "state": "installed release replay remains 0/4 pending immutable #1609 admission; not frozen-candidate qualification"
+    },
+    "readiness_rehearsal": {
+      "issue": "https://github.com/EffortlessMetrics/ripr-swarm/issues/2379",
+      "observed_comment": "https://github.com/EffortlessMetrics/ripr-swarm/issues/2379#issuecomment-7437401919",
+      "observed_at": "2026-12-05T11:44:09Z",
+      "state": "publish-dry-run rehearsal passed on swarm main 83fe0e36, but no candidate was selected and no tag, release or registry publication was made",
+      "owner_boundary": "only Steven can decide release publication authority and channels"
     }
   },
   "historical_conditional_ruling": {
@@ -332,7 +346,7 @@
   },
   "canonical_authorization_packet_contract": {
     "issue": "https://github.com/EffortlessMetrics/ripr/issues/1651",
-    "state": "implementation contract active; canonical packet machinery remains to be carried into source and bound to exact runtime identities",
+    "state": "implementation contract active; source now carries the live-head selection template and native source-promotion acceptance validation, but canonical RC authorization packet/event consumption and one publication owner remain absent from source",
     "live_exact_packet_posted": false,
     "current_rc_ref_reconciliation_owner": "#1847/#1632"
   },
@@ -351,7 +365,7 @@
   "final_package_qualification": "not_established",
   "planned_next_action": {
     "disposition": "hold",
-    "conditional_handoff": "#1606/#1632/#1469 must first produce the exact integrated candidate, qualification, consumer verdict and ship packet; then select either demonstrated-applicable rc.1 authority or request a new explicit exact ruling for any other ref"
+    "conditional_handoff": "#1606/#1632/#1469 must first produce the exact selected/pinned candidate, integration, qualification, consumer verdict and ship packet; then select either demonstrated-applicable rc.1 authority or request a new explicit exact ruling for any other ref"
   },
   "disposition": "hold",
   "claim_limits": [

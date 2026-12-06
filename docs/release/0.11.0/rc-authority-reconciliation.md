@@ -1,19 +1,18 @@
 # 0.11 RC authority reconciliation
 
-Observation date: 2026-11-29 UTC, with the initial public inventory captured
-at `2026-11-29T08:40:30Z`; the VS Marketplace full-version inventory was
-re-read at `2026-11-29T08:51:18Z`. Claim owner:
+Observation date: 2026-12-06 UTC, with public inventory captured at
+`2026-12-06T09:47:27Z`. Claim owner:
 [#1847](https://github.com/EffortlessMetrics/ripr/issues/1847).
 This is the successor to the 2026-10-13 dated observation, not a retargeting of
 that old receipt; the prior record remains in Git history under its original
 subject and date.
 
 Inspected public source `main`:
-`352f9d796ff5d9377fd5bc711444d509f22f78f7`, tree
-`ea1d2a5c7dc78fe75bacd029af86e9b84528e33c`.
+`17006048317251e29e663406ff09f02eb383cd81`, tree
+`3cf67ea824eea48c2898d9adf0458e79fab1173c`.
 Observed swarm `main`:
-`3817245c4b73ccd40ae73a276789c8d4a1b370e5`, tree
-`0dbc4523f1d2a02692828afb2175c2b3f7860c52`.
+`b1d89eb02dd1776b878104ff8497412e52fbc0fb`, tree
+`3c5757e1ac8a66b21e782f8fca524147b9299ee4`.
 Both heads are inventory observations, not release pins.
 
 This packet is a dated reconciliation. It is not a release selection,
@@ -41,7 +40,7 @@ channel. This inventory did not download, install or hash channel bytes:
 | [crates.io `ripr`](https://crates.io/api/v1/crates/ripr) | `0.1.0` through `0.10.0`; no 0.11 or RC version. |
 | [PyPI `ripr-rs`](https://pypi.org/pypi/ripr-rs/json) | only `0.11.0a1`; no `rc` version and no stable 0.11. |
 | [npm `@effortlessmetrics/ripr`](https://registry.npmjs.org/@effortlessmetrics%2fripr) | `0.11.0-alpha.1` and `0.11.0-alpha.2`; `latest=0.11.0-alpha.1`, `next=0.11.0-alpha.2`; no `rc` version. |
-| VS Marketplace `EffortlessMetrics.ripr` | `0.2.0`, `0.3.0`, `0.3.1`, `0.4.0`, `0.5.0`, `0.6.0`, `0.7.0`, `0.8.0` and `0.10.0` in the full `IncludeVersions` inventory re-read at `2026-11-29T08:51:18Z`; no 0.11 or RC version. |
+| VS Marketplace `EffortlessMetrics.ripr` | `0.2.0`, `0.3.0`, `0.3.1`, `0.4.0`, `0.5.0`, `0.6.0`, `0.7.0`, `0.8.0` and `0.10.0` in the full `IncludeVersions` inventory; no 0.11 or RC version. |
 | [Open VSX `EffortlessMetrics/ripr`](https://open-vsx.org/api/EffortlessMetrics/ripr) | `0.2.0`, `0.3.0`, `0.3.1`, `0.4.0`, `0.5.0`, `0.6.0`, `0.7.0`, `0.8.0` and `0.10.0`; no 0.11 or RC version. |
 
 The npm/PyPI alpha objects are public alpha package metadata, not GitHub RC
@@ -68,13 +67,15 @@ contracts or warnings against unsupported claims:
 | `repo:EffortlessMetrics/ripr "RC1 published"` | Only #1847 matched, as a warning not to make that unsupported claim. |
 | `repo:EffortlessMetrics/ripr "publication receipt" "rc.1"` | Open contract/authority issues matched; none is a receipt for an actually published RC1. |
 | [Historical qualification 5695500204](https://github.com/EffortlessMetrics/ripr/issues/1578#issuecomment-5695500204), [all-features follow-up](https://github.com/EffortlessMetrics/ripr/issues/1578#issuecomment-5695505360), [generation clarification](https://github.com/EffortlessMetrics/ripr/issues/1578#issuecomment-5703069687) | Private baseline evidence for exact `bf39b6184c11fb1fabf6d1843cfec17e76a3349f`; includes check-pr anomaly, single-target manifest refusal and external Perl-tool failure. The clarification explicitly says it is **not terminal #1578 qualification**. It proves neither public RC1 publication nor qualification of current alpha or a successor. |
-| [#2766 selection comment 7217553481](https://github.com/EffortlessMetrics/ripr-swarm/issues/2766#issuecomment-7217553481) | The release-selection packet still had `stage: "scope_pending"`; no candidate SHA was selected and hard-cut admission was not activated. |
+| [#2766 selection readback 7389230388](https://github.com/EffortlessMetrics/ripr-swarm/issues/2766#issuecomment-7389230388) | The December 3 readback still reports `scope_pending`, no product M selected, no captured PR roster, and only `schema-convergence`/`release-docs` pending. It does not admit a cut, change the packet, request hosted CI or authorize a release. |
 | [#1609 freeze-readiness comment 7075818108](https://github.com/EffortlessMetrics/ripr-swarm/issues/1609#issuecomment-7075818108) | The freeze-readiness command's recorded run was `not_ready`; a ready receipt would still not pin, qualify or authorize a candidate. |
-| [#2769 rehearsal comment 7247064087](https://github.com/EffortlessMetrics/ripr-swarm/issues/2769#issuecomment-7247064087) | A green plain-main server rehearsal is explicitly not frozen-candidate qualification and nothing was tagged or published. |
+| [#2769 package/installation frontier 7367194668](https://github.com/EffortlessMetrics/ripr-swarm/issues/2769#issuecomment-7367194668) | Installed release replay remains `0/4` for full/reduced × inherited/explicit configuration pending immutable #1609 admission. Existing development executables and preview receipts are not final installed-package qualification. |
+| [#2379 readiness update 7437401919](https://github.com/EffortlessMetrics/ripr-swarm/issues/2379#issuecomment-7437401919) | A December 5 publish dry-run rehearsal passed on swarm main `83fe0e36`, with clean package install and first-run checks recorded. It selected no candidate and made no tag, release or registry publication; the same comment leaves publication authority/channel selection to Steven. |
 | [#1632 current programme](https://github.com/EffortlessMetrics/ripr/issues/1632#issuecomment-6791356009) | The public RC and independent public verification remain mandatory. The five-case governed cohort is optional maturity/adoption evidence, not a publication or stable gate. |
 | [#1634 current prerequisites](https://github.com/EffortlessMetrics/ripr/issues/1634#issuecomment-6791335282) | The exact GitHub-only RC remains open; `RC_COHORT_RECEIPT_SHA256` is no longer a required activation input. Exact ship, workflow, subject, owner-ruling, public inventory and withheld-channel inputs remain required. |
 | [#1637 current stable contract](https://github.com/EffortlessMetrics/ripr/issues/1637#issuecomment-6791346565) | Stable review consumes exact same-candidate ship, publication and independent verification. Cohort absence does not itself force `remain_prerelease`; terminal cohort evidence still counts on its merits. |
 | [#1469 successor ship-packet delta](https://github.com/EffortlessMetrics/ripr/issues/1469#issuecomment-6791298572) | The eventual packet must describe the bounded product actually qualified, including the Rust-first support contract, complete package set, exact product evidence, blockers/residuals and per-channel publication plan. This comment is a requirement update, not the immutable ship packet. |
+| [#1469 authenticated reader landing 7282410539](https://github.com/EffortlessMetrics/ripr/issues/1469#issuecomment-7282410539) | Swarm #16699 landed the bounded authenticated publication-input reader. It creates no write capability and does not establish retained artifact origin, execution consumption, durable restart authority, full #1469/#1646 acceptance or final-candidate qualification. |
 
 #1632–#1637 remain open contracts. Their bodies/comments are not terminal
 receipts of an actual public RC1. The current public inventory shows neither
@@ -102,7 +103,7 @@ exact ruling. Tentative `rc.2` intent is not such a ruling.
 | Subject | Current state and semantic owner |
 | --- | --- |
 | Old #1818 history carrier | Open draft PR #1818 remains at historical carrier head `c7cdc92f5c873d005d8cada63be6ed917bba6325`, currently draft/conflicted and explicitly `DO NOT MERGE`; it is evidence, not the final qualified J. [Current sync reconciliation](https://github.com/EffortlessMetrics/ripr/issues/1768#issuecomment-6121850226) preserves the complete-subject PR evidence refusal; #1627/#1840 own its resolution. No narrowing, cap change or qualification transfer. |
-| Fresh second sync | The eventual #2379/#1609/#2769 qualified swarm subject feeds source #1768→#1769 P0→#1770 P1→#1771 exact-tree qualification→#1772 J→#1773 protected ancestry-preserving merge. A successful old carrier merge cannot substitute for this fresh exact pair. |
+| Fresh second sync | The eventual exact `SWARM_PARENT` must be selected and pinned under the live-head selection rule before qualification/source preflight. The active inbound carrier is now swarm PR #17103, open and conflicted at `281d85ab639f2cb462160d9c776b60f7a6c8e6c9` when re-read on 2026-12-06; it imports public `17006048317251e29e663406ff09f02eb383cd81` but is not a selected or qualified candidate. A successful old carrier merge cannot substitute for this fresh exact path. |
 | Frozen source candidate | #1467 owns exact `SOURCE_RELEASE_HEAD/TREE` and readiness digests after the fresh sync and source tail. Current main is an ordinary source development commit, not that freeze. |
 | Product/package version | Source workspace/editor remain `0.11.0-alpha.2`; observed swarm workspace/editor are `0.11.0`. Source #1466 owns final coherence. The established server RC model uses suffix-free product `0.11.0`; npm/PEP440 prerelease recipes are separately selected channel contracts. No version is chosen or rewritten here. |
 | Release ref/catalog placement | Historical `v0.11.0-rc.1` vs tentative `v0.11.0-rc.2`; selected ref is unset. Placement parser acceptance and version-shaped names are syntax evidence only. |
@@ -130,10 +131,17 @@ that is not publication authority:
 - `.github/workflows/publish-extension.yml` still carries the generic-tag
   marketplace topology owned by #1646. It is a stable/publication blocker, not
   evidence that an RC or stable channel may be published.
-- Source does not yet contain the swarm `release_authority` implementation.
-  #1651/#1652/#1646 must carry canonical packet verification, event admission
-  and one publication owner into source before an exact live authorization can
-  be consumed. Supplied fixtures and local packet JSON are non-authoritative.
+- Source now carries `docs/release-candidates/0.11.0-live-head-selection.json`
+  as active selection-rule/template authority. Its transaction fields remain
+  null: no `SWARM_PARENT`, protected candidate tag, source parent, merge base,
+  counts or ordered-range digest is pinned, so it is neither a selection nor
+  publication authority.
+- Source also carries native source-promotion acceptance validation for a
+  future retained exact live-head manifest and qualification bundle. That is
+  candidate-custody evidence machinery, not canonical RC owner authorization.
+  Source still does not contain the #1651/#1652 packet/event implementation or
+  the #1646 one-publication-owner transaction. Supplied fixtures and local
+  packet JSON are non-authoritative.
 
 No stale hardcoded release ref is promoted by this packet. Conversely, the
 absence of a selected ref is itself part of the current authority state:
@@ -162,11 +170,11 @@ This is the single conditional handoff for
 eventual exact [#1469](https://github.com/EffortlessMetrics/ripr/issues/1469)
 packet:
 
-1. Keep the live no-cut/false-verdict hold. Complete the separately owned old
-   history proof and fresh qualified sync, source tail, #1466 coherence, #1467
-   freeze, #1578 qualification, #1468 consumer verdict and #1469 ship decision.
-   Record each actual subject/receipt; no alpha, rehearsal or carrier evidence
-   is silently promoted.
+1. Keep the live no-cut/false-verdict hold. Complete the live-head selection
+   pin, inbound history sync, source integration, source tail, #1466 coherence,
+   #1467 freeze, #1578 qualification, #1468 consumer verdict and #1469 ship
+   decision. Record each actual subject/receipt; no alpha, rehearsal, publish
+   dry-run or carrier evidence is silently promoted.
 2. Re-read public refs/releases/distribution metadata and exact
    controller/ruling identities at the execution boundary. Unknown, denied,
    stale, partial, mismatched or contradictory state holds. An unexpected
