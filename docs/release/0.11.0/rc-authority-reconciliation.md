@@ -103,7 +103,7 @@ exact ruling. Tentative `rc.2` intent is not such a ruling.
 | Subject | Current state and semantic owner |
 | --- | --- |
 | Old #1818 history carrier | Open draft PR #1818 remains at historical carrier head `c7cdc92f5c873d005d8cada63be6ed917bba6325`, currently draft/conflicted and explicitly `DO NOT MERGE`; it is evidence, not the final qualified J. [Current sync reconciliation](https://github.com/EffortlessMetrics/ripr/issues/1768#issuecomment-6121850226) preserves the complete-subject PR evidence refusal; #1627/#1840 own its resolution. No narrowing, cap change or qualification transfer. |
-| Fresh second sync | The eventual exact `SWARM_PARENT` must be selected and pinned under the live-head selection rule before qualification/source preflight. The active inbound carrier is now swarm PR #17103, open and conflicted at `281d85ab639f2cb462160d9c776b60f7a6c8e6c9` when re-read on 2026-12-06; it imports public `17006048317251e29e663406ff09f02eb383cd81` but is not a selected or qualified candidate. A successful old carrier merge cannot substitute for this fresh exact path. |
+| Fresh second sync | The eventual exact `SWARM_PARENT` must be selected and pinned under the live-head selection rule after the inbound history sync and before qualification/source preflight. The active inbound carrier is now swarm PR #17103, open and conflicted at `281d85ab639f2cb462160d9c776b60f7a6c8e6c9` when re-read on 2026-12-06; it imports public `17006048317251e29e663406ff09f02eb383cd81` but is not a selected or qualified candidate. A successful old carrier merge cannot substitute for this fresh exact path. |
 | Frozen source candidate | #1467 owns exact `SOURCE_RELEASE_HEAD/TREE` and readiness digests after the fresh sync and source tail. Current main is an ordinary source development commit, not that freeze. |
 | Product/package version | Source workspace/editor remain `0.11.0-alpha.2`; observed swarm workspace/editor are `0.11.0`. Source #1466 owns final coherence. The established server RC model uses suffix-free product `0.11.0`; npm/PEP440 prerelease recipes are separately selected channel contracts. No version is chosen or rewritten here. |
 | Release ref/catalog placement | Historical `v0.11.0-rc.1` vs tentative `v0.11.0-rc.2`; selected ref is unset. Placement parser acceptance and version-shaped names are syntax evidence only. |
@@ -170,11 +170,13 @@ This is the single conditional handoff for
 eventual exact [#1469](https://github.com/EffortlessMetrics/ripr/issues/1469)
 packet:
 
-1. Keep the live no-cut/false-verdict hold. Complete the live-head selection
-   pin, inbound history sync, source integration, source tail, #1466 coherence,
-   #1467 freeze, #1578 qualification, #1468 consumer verdict and #1469 ship
-   decision. Record each actual subject/receipt; no alpha, rehearsal, publish
-   dry-run or carrier evidence is silently promoted.
+1. Keep the live no-cut/false-verdict hold. Complete the inbound history sync
+   and its repairs first; then pin the exact live-head `SWARM_PARENT` at the
+   transaction boundary and qualify that exact swarm subject before source
+   integration. Continue through the source tail, #1466 coherence, #1467
+   freeze, final-source #1578 qualification, #1468 consumer verdict and #1469
+   ship decision. Record each actual subject/receipt; no alpha, rehearsal,
+   publish dry-run or carrier evidence is silently promoted.
 2. Re-read public refs/releases/distribution metadata and exact
    controller/ruling identities at the execution boundary. Unknown, denied,
    stale, partial, mismatched or contradictory state holds. An unexpected

@@ -365,7 +365,7 @@
   "final_package_qualification": "not_established",
   "planned_next_action": {
     "disposition": "hold",
-    "conditional_handoff": "#1606/#1632/#1469 must first produce the exact selected/pinned candidate, integration, qualification, consumer verdict and ship packet; then select either demonstrated-applicable rc.1 authority or request a new explicit exact ruling for any other ref"
+    "conditional_handoff": "#1606/#1632/#1469 must first complete the inbound history sync and repairs, pin the exact live-head candidate at the transaction boundary, qualify that exact subject, then produce integration, final-source qualification, consumer verdict and ship packet; only then select either demonstrated-applicable rc.1 authority or request a new explicit exact ruling for any other ref"
   },
   "disposition": "hold",
   "claim_limits": [
