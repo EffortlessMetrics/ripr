@@ -390,6 +390,19 @@ control.
 
 ## Required Evidence
 
+- staged packet v2 binds the entire original preflight v2 and its native
+  handoff-acceptance v2 through `source_promotion_acceptance`; no flat command
+  count receipt can satisfy the selected public admission;
+- the exact native qualification comment, candidate S/tree T, captured P,
+  retained manifest/bundle/packet digests and complete selected row denominator
+  agree; missing, zero, partial, failed or skipped required rows reject;
+- all three native #1609/#2766/#2769 decisions are independently re-read with
+  repository/location/author-association and raw-body equality checks, and the
+  candidate tree is read from the actual Git object; changed or unavailable
+  decisions reject without a retained-only fallback;
+- the base-owned composition script passes the exact pinned preflight bytes to
+  `verify-staged-packet --native-preflight`; schema/instrument labels are
+  protocol identity, not an assertion of cryptographic producer attestation;
 - unrelated PRs skip without a success claim;
 - a stale or substituted `join_head`, control commit, source parent, receipt digest, body
   command SHA, or fixed receipt path fails closed;
@@ -532,6 +545,12 @@ origin-main negatives, receipt identity, and the `edited` trigger contract.
 `xtask/tests/source_promotion_composition.py` covers the
 trusted-base composition script against real Git objects, including body-only
 marker editing, K's ordered parents and T, and stale control packets.
+Its native-preflight call control compares the passed original bytes while a
+legacy flat receipt is present as a decoy. The retained native fixture, full
+denominator, wrong-S/T, changed raw evidence and changed live native decisions
+reach the staged consumer in
+`xtask/src/reports/staged_source_promotion/tests/native.rs`; the existing
+acceptance fixture and response decoder remain the semantic authority.
 
 The permanent admission transport is covered by the same workflow-contract
 integration target and by production-harness tests in
@@ -548,6 +567,8 @@ publication authority.
 - Staged pre-merge trusted-base script:
   `.github/scripts/source-promotion-composition.sh`
 - Staged Git-object workflow tests: `xtask/tests/staged_promotion_workflow.rs`
+- Staged native binding: `xtask/src/reports/staged_source_promotion/native_handoff.rs`
+- Native acceptance owner: `xtask/src/reports/source_promotion_acceptance.rs`
 - Trusted admission workflow:
   `.github/workflows/source-promotion-admission.yml`
 - Admission workflow harness:

@@ -8,10 +8,11 @@ it does not perform a sync or authorize publication.
 
 ## Staged integration
 
-**Execution status:** this is the target sequence. The current source-promotion
-verifier does not admit its public-ancestor graph. Complete the
-[existing-contract reconciliation](#existing-contract-reconciliation) before
-attempting the public return; the Git examples below do not supply admission.
+**Execution status:** the source verifier admits the staged public-ancestor
+graph, and the base-owned composition consumer validates the complete native
+handoff through the existing acceptance owner. Actual accepted S/T evidence,
+public proposition mapping and protected current-base enforcement remain
+required under #1627/#1771/#1893. The Git examples below do not supply them.
 
 Use an owned checkout per writer. Record exact repository URLs and commit SHAs;
 never move another worker's checkout. In this guide:
@@ -60,8 +61,8 @@ this guide. No settings change is authorized here.
 6. Target the public return PR at exact S as its head. The
    [contained proposal](https://github.com/EffortlessMetrics/ripr/issues/1627#issuecomment-6183107417)
    gives preview K and actual merge A separate identities, each with ordered
-   parents `[P, S]` and tree T. This proposal still needs source implementation
-   and protected admission. Do not add a wrapper or resolve fresh conflicts on
+   parents `[P, S]` and tree T. The implemented contract still needs actual
+   candidate qualification and protected admission. Do not add a wrapper or resolve fresh conflicts on
    that return head.
 7. Re-read the published result A and prove both P and S are ancestors and
    `A^{tree} == T`. Record A separately from preview K and PR head S.
@@ -132,15 +133,15 @@ direct-J/no-repair-child rules and
 before those historical commands can admit the staged flow. Do not edit
 receipt fields to impersonate another mode.
 
-First-leg accounting for public ancestors introduced through nested PR merges
-also requires reviewed source support. The transition rule above is target
-behavior; this guide does not implement a receipt or verifier for it.
+The staged packet and Git verifier retain public-survivor and nested-import
+inventories, including the inner import rather than inferring it from an outer
+PR parent. Actual candidate inventories and resolution review remain required.
 
-The [production plan](https://github.com/EffortlessMetrics/ripr/issues/1627#issuecomment-6183107417)
-also leaves public/swarm workflow and runner-policy compatibility and
-cross-repository qualification consumption unresolved. Passing swarm jobs alone
-does not supply public required-result admission. No new source contract has
-landed; the existing production owner retains that implementation.
+The [current owner](https://github.com/EffortlessMetrics/ripr/issues/1627)
+retains public/swarm workflow and runner-policy compatibility and actual
+cross-repository qualification consumption. The native binding below reuses
+the complete acceptance validator; passing swarm jobs alone does not supply
+public required-result admission or the selected public proposition mapping.
 
 The routed command contract also fixes 22 propositions and exact argv
 (`xtask/src/main.rs`, `ROUTED_RUST_PROPOSITION_IDS` and
@@ -149,6 +150,63 @@ unavailable, preserve that result. A separately typed integration receipt needs
 reviewed source-level contract changes and negative tests; it cannot be
 renamed Complete, make skipped commands green or silently narrow the base.
 No workflow, branch protection or security setting change is authorized here.
+
+### Native qualification at the public consumer
+
+`ripr.staged_source_promotion_packet.v2` binds the real
+`ripr.source_promotion_preflight.v2` emitted by swarm's
+`cargo xtask source-promotion` command. Its nested
+`ripr.source_handoff_acceptance.v2` is validated by
+`source_promotion_acceptance`, the same owner used by the existing source
+verifier. The composition script passes the exact retained `preflight.json`
+from its pinned control commit; a separate flat qualification summary is not
+an admission input.
+
+The packet's `qualification` binding has these fields:
+
+| Field | Required meaning |
+| --- | --- |
+| `issuer_repository` | `EffortlessMetrics/ripr-swarm` |
+| `authority_kind` | `retained_cross_repo_qualification` |
+| `instrument` | `ripr-xtask-source-promotion`, identifying the native handoff protocol |
+| `schema` | `ripr.source_handoff_acceptance.v2` |
+| `receipt_id` | Exact native #2769 acceptance comment URL |
+| `receipt_sha256` | SHA-256 of the entire original preflight file, also retained as the control input's `preflight_sha256` |
+| `qualified_s`, `qualified_t` | Exact staged candidate S and tree T |
+
+Those labels alone supply no trust. The base-built verifier validates the
+original manifest, bundle and every retained packet against the existing
+native selection and qualification decisions, including the complete required
+owner/row denominator, exclusions and immutable candidate-ref identity. Every
+required row must be passed, selected nonzero, executed equal to selected,
+failed zero and skipped zero. These are subject counts, not a manufactured
+command count. It then re-fetches the exact #1609/#2766/#2769 native comments
+and checks their repository, location, author association and unchanged raw
+bodies, together with the actual candidate tree. An unavailable or changed
+native decision rejects; there is no retained-only admission fallback.
+
+```bash
+cargo xtask source-promotion verify-staged-packet \
+  --packet "$STAGED_PACKET" --native-preflight "$PREFLIGHT" \
+  --repo "$PUBLIC_REPO" --expected-p "$P" --expected-s "$S" \
+  --expected-k "$K" --expected-t "$T" --out "$VERDICT_DIR"
+```
+
+When no independent-verification arguments are supplied, packet inspection
+returns only `packet_consistent`. A partial argument set is rejected.
+Successful independent verification returns
+`ripr.staged_source_promotion_verdict.v2`, status `admitted`, scope
+`independent_native_handoff_and_git_verified`. The legacy staged packet v1 and
+flat `ripr.swarm_qualification_receipt.v1` are rejected by this admission;
+their historical byte-custody observations do not establish native acceptance.
+
+The existing read-only GitHub token is scoped to the trusted base-owned
+workflow; candidate code is not executed. Native operator judgment, raw byte
+custody and currentness are observed snapshots, not cryptographic producer
+attestation or an atomic public-base lease. #1771 still maps the actual
+accepted bundle to each selected public obligation, #1893 owns required-result
+and protected current-base enforcement, and #1773 records actual A. No merge,
+tag or release authority follows from an admitted inspection.
 
 ## Historical direct-J contract reference
 

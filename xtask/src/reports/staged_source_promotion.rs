@@ -1,5 +1,5 @@
-//! #1627 Phase 1 & Phase 2: Versioned staged P/S/T/K/A source-promotion
-//! admission contract, independent qualification-receipt custody verification,
+//! #1627/#1771: Versioned staged P/S/T/K/A source-promotion admission,
+//! complete native handoff custody and live decision revalidation,
 //! real Git object-store survivor/nested-import verification, and typed
 //! required-result consumer verdict.
 //!
@@ -14,13 +14,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod native_handoff;
+
 pub(crate) const SOURCE_PROMOTION_VERIFY_STAGED_PACKET_SUBCOMMAND: &str = "verify-staged-packet";
-pub(crate) const STAGED_PACKET_SCHEMA: &str = "ripr.staged_source_promotion_packet.v1";
-pub(crate) const STAGED_VERDICT_SCHEMA: &str = "ripr.staged_source_promotion_verdict.v1";
+pub(crate) const STAGED_PACKET_SCHEMA: &str = "ripr.staged_source_promotion_packet.v2";
+pub(crate) const STAGED_VERDICT_SCHEMA: &str = "ripr.staged_source_promotion_verdict.v2";
 pub(crate) const EXPECTED_ISSUER_REPOSITORY: &str = "EffortlessMetrics/ripr-swarm";
 pub(crate) const EXPECTED_AUTHORITY_KIND: &str = "retained_cross_repo_qualification";
-pub(crate) const EXPECTED_QUALIFICATION_INSTRUMENT: &str = "ripr-xtask-qualification";
-pub(crate) const EXPECTED_QUALIFICATION_SCHEMA: &str = "ripr.swarm_qualification_receipt.v1";
+pub(crate) const EXPECTED_QUALIFICATION_INSTRUMENT: &str = "ripr-xtask-source-promotion";
+pub(crate) const EXPECTED_QUALIFICATION_SCHEMA: &str = "ripr.source_handoff_acceptance.v2";
 const REPORT_JSON: &str = "staged-source-promotion-verdict.json";
 
 const VALID_GIT_MODES: [&str; 4] = ["100644", "100755", "120000", "160000"];
@@ -69,25 +71,6 @@ pub(crate) struct CrossRepoQualification {
     pub(crate) receipt_sha256: String,
     pub(crate) qualified_s: String,
     pub(crate) qualified_t: String,
-    pub(crate) mandatory_commands_executed: u64,
-    pub(crate) mandatory_commands_skipped: u64,
-    pub(crate) stale: bool,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ExternalQualificationReceipt {
-    pub(crate) schema: String,
-    pub(crate) issuer_repository: String,
-    pub(crate) authority_kind: String,
-    pub(crate) instrument: String,
-    pub(crate) receipt_id: String,
-    pub(crate) qualified_s: String,
-    pub(crate) qualified_t: String,
-    pub(crate) outcome: String,
-    pub(crate) mandatory_commands_executed: u64,
-    pub(crate) mandatory_commands_skipped: u64,
-    pub(crate) stale: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
@@ -370,32 +353,11 @@ pub(crate) fn evaluate_staged_promotion_packet(
             "qualification receipt_id and 64-char receipt_sha256 are required",
         );
     }
-    if qual.stale {
-        return reject(
-            packet,
-            "qualification_issuer",
-            "stale qualification receipt rejected",
-        );
-    }
     if qual.qualified_s != packet.swarm_return_s || qual.qualified_t != packet.qualified_tree_t {
         return reject(
             packet,
             "qualification_issuer",
             "qualification receipt S/T does not match staged packet S/T",
-        );
-    }
-    if qual.mandatory_commands_executed == 0 {
-        return reject(
-            packet,
-            "qualification_execution",
-            "zero mandatory qualification commands executed",
-        );
-    }
-    if qual.mandatory_commands_skipped > 0 {
-        return reject(
-            packet,
-            "qualification_execution",
-            "skipped mandatory qualification commands are rejected",
         );
     }
 
@@ -574,18 +536,32 @@ pub(crate) struct ExpectedStagedSubject {
     pub(crate) qualified_tree_t: String,
 }
 
-/// Phase 2 independent verification: verifies packet self-consistency, binds
-/// the packet to the caller's live protected PR subject (P/S/K/T), hashes and
-/// parses the retained qualification receipt file on disk, and verifies
-/// P/S/K/T/A ancestry, trees, merge-parent nested imports, and public
-/// survivors against the local Git object store without lazy network fetches.
+/// Verify the staged subject against complete retained native evidence, current
+/// GitHub decisions and actual Git objects. Revalidation observes a snapshot;
+/// it is not an atomic base lease or cryptographic producer attestation.
 pub(crate) fn evaluate_staged_promotion_independently(
     packet: &StagedPromotionPacket,
     expected_subject: &ExpectedStagedSubject,
     receipt_path: &Path,
     repo: &Path,
 ) -> StagedPromotionConsumerVerdict {
-    let scope = "independent_receipt_bytes_and_git_verified";
+    evaluate_with_native_revalidation(
+        packet,
+        expected_subject,
+        receipt_path,
+        repo,
+        super::source_promotion_acceptance::revalidate,
+    )
+}
+
+fn evaluate_with_native_revalidation(
+    packet: &StagedPromotionPacket,
+    expected_subject: &ExpectedStagedSubject,
+    receipt_path: &Path,
+    repo: &Path,
+    revalidate: impl FnOnce(&serde_json::Value, &Path) -> Result<(), String>,
+) -> StagedPromotionConsumerVerdict {
+    let scope = "independent_native_handoff_and_git_verified";
     let base = evaluate_staged_promotion_packet(packet);
     if base.status != "packet_consistent" {
         return reject_with_scope(packet, scope, &base.phase, base.reason);
@@ -612,11 +588,15 @@ pub(crate) fn evaluate_staged_promotion_independently(
             ),
         );
     }
-    if let Err((phase, reason)) = verify_external_qualification_receipt(packet, receipt_path) {
-        return reject_with_scope(packet, scope, &phase, reason);
-    }
+    let preflight = match native_handoff::read_and_bind(packet, receipt_path) {
+        Ok(preflight) => preflight,
+        Err((phase, reason)) => return reject_with_scope(packet, scope, &phase, reason),
+    };
     if let Err((phase, reason)) = verify_git_object_store(packet, repo) {
         return reject_with_scope(packet, scope, &phase, reason);
+    }
+    if let Err(reason) = revalidate(&preflight, repo) {
+        return reject_with_scope(packet, scope, "native_acceptance_currentness", reason);
     }
     StagedPromotionConsumerVerdict {
         schema: STAGED_VERDICT_SCHEMA.to_string(),
@@ -636,128 +616,8 @@ pub(crate) fn evaluate_staged_promotion_independently(
                 .as_ref()
                 .map(|a| a.commit_sha.clone()),
         },
-        claim: "Independently verified against live P/S/K/T subject binding, retained qualification receipt bytes (SHA-256 byte custody, not external API/cryptographic producer attestation), and local Git object store (ancestry, trees, merge-parent nested imports, and public survivors); does not authorize repository settings, merge, tag, or release publication.".to_string(),
+        claim: "Verified exact P/S/K/T, complete retained native handoff bytes and required-row denominator, current native GitHub #1609/#2766/#2769 decisions, and local Git ancestry/tree/inventory. Native operator judgment and SHA-256 byte custody are observed snapshots, not cryptographic producer attestation or an atomic public-base lease. Does not authorize settings, merge, tag, or release publication.".to_string(),
     }
-}
-
-fn verify_external_qualification_receipt(
-    packet: &StagedPromotionPacket,
-    receipt_path: &Path,
-) -> Result<(), (String, String)> {
-    let phase = "qualification_receipt_custody".to_string();
-    let meta = fs::symlink_metadata(receipt_path).map_err(|err| {
-        (
-            phase.clone(),
-            format!(
-                "inspect qualification receipt {}: {err}",
-                receipt_path.display()
-            ),
-        )
-    })?;
-    if !meta.is_file() || meta.file_type().is_symlink() {
-        return Err((
-            phase,
-            "qualification receipt must be a regular non-symlink file".to_string(),
-        ));
-    }
-    let bytes = fs::read(receipt_path).map_err(|err| {
-        (
-            phase.clone(),
-            format!(
-                "read qualification receipt {}: {err}",
-                receipt_path.display()
-            ),
-        )
-    })?;
-    let actual_sha256 = sha256_hex(&bytes);
-    if actual_sha256 != packet.qualification.receipt_sha256 {
-        return Err((
-            phase,
-            format!(
-                "qualification receipt bytes SHA-256 mismatch: expected {}, got {actual_sha256}",
-                packet.qualification.receipt_sha256
-            ),
-        ));
-    }
-    let text = std::str::from_utf8(&bytes).map_err(|err| {
-        (
-            phase.clone(),
-            format!("qualification receipt is not UTF-8: {err}"),
-        )
-    })?;
-    let receipt: ExternalQualificationReceipt =
-        parse_unique_json(text).map_err(|err| (phase.clone(), format!("parse receipt: {err}")))?;
-    if receipt.schema != EXPECTED_QUALIFICATION_SCHEMA {
-        return Err((
-            phase,
-            format!("external receipt schema mismatch: {}", receipt.schema),
-        ));
-    }
-    if receipt.issuer_repository != EXPECTED_ISSUER_REPOSITORY {
-        return Err((
-            phase,
-            format!(
-                "external receipt foreign issuer rejected: {}",
-                receipt.issuer_repository
-            ),
-        ));
-    }
-    if receipt.authority_kind != EXPECTED_AUTHORITY_KIND {
-        return Err((
-            phase,
-            format!(
-                "external receipt authority kind rejected: {}",
-                receipt.authority_kind
-            ),
-        ));
-    }
-    if receipt.instrument != EXPECTED_QUALIFICATION_INSTRUMENT {
-        return Err((
-            phase,
-            format!(
-                "external receipt instrument rejected: {}",
-                receipt.instrument
-            ),
-        ));
-    }
-    if receipt.receipt_id != packet.qualification.receipt_id {
-        return Err((
-            phase,
-            "external receipt_id disagrees with staged packet".to_string(),
-        ));
-    }
-    if receipt.qualified_s != packet.swarm_return_s
-        || receipt.qualified_t != packet.qualified_tree_t
-    {
-        return Err((
-            phase,
-            "external receipt S/T disagrees with staged packet".to_string(),
-        ));
-    }
-    if receipt.outcome != "passed" {
-        return Err((
-            phase,
-            format!(
-                "external receipt outcome is not passed: {}",
-                receipt.outcome
-            ),
-        ));
-    }
-    if receipt.stale {
-        return Err((phase, "external receipt is marked stale".to_string()));
-    }
-    if receipt.mandatory_commands_executed == 0
-        || receipt.mandatory_commands_executed != packet.qualification.mandatory_commands_executed
-        || receipt.mandatory_commands_skipped != 0
-        || receipt.mandatory_commands_skipped != packet.qualification.mandatory_commands_skipped
-    {
-        return Err((
-            phase,
-            "external receipt mandatory execution counts disagree or indicate skipped/zero runs"
-                .to_string(),
-        ));
-    }
-    Ok(())
 }
 
 fn run_git(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
@@ -1250,11 +1110,11 @@ pub(crate) fn source_promotion_verify_staged_packet(args: &[String]) -> Result<(
                     .ok_or_else(|| "missing value for --packet".to_string())?;
                 packet_path = Some(PathBuf::from(value));
             }
-            "--qualification-receipt" => {
+            "--native-preflight" => {
                 idx += 1;
                 let value = args
                     .get(idx)
-                    .ok_or_else(|| "missing value for --qualification-receipt".to_string())?;
+                    .ok_or_else(|| "missing value for --native-preflight".to_string())?;
                 receipt_path = Some(PathBuf::from(value));
             }
             "--repo" => {
@@ -1308,7 +1168,7 @@ pub(crate) fn source_promotion_verify_staged_packet(args: &[String]) -> Result<(
         idx += 1;
     }
     let packet_path = packet_path.ok_or_else(|| {
-        "usage: cargo xtask source-promotion verify-staged-packet --packet <packet.json> [--qualification-receipt <receipt.json> --repo <path> --expected-p <sha> --expected-s <sha> --expected-k <sha> --expected-t <sha>] [--out <dir>]"
+        "usage: cargo xtask source-promotion verify-staged-packet --packet <packet.json> [--native-preflight <preflight.json> --repo <path> --expected-p <sha> --expected-s <sha> --expected-k <sha> --expected-t <sha>] [--out <dir>]"
             .to_string()
     })?;
     let any_independent = receipt_path.is_some()
@@ -1325,7 +1185,7 @@ pub(crate) fn source_promotion_verify_staged_packet(args: &[String]) -> Result<(
         && expected_t.is_some();
     if any_independent && !all_independent {
         return Err(
-            "independent verification requires --qualification-receipt, --repo, --expected-p, --expected-s, --expected-k, and --expected-t together"
+            "independent verification requires --native-preflight, --repo, --expected-p, --expected-s, --expected-k, and --expected-t together"
                 .to_string(),
         );
     }
@@ -1395,6 +1255,8 @@ mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    mod native;
+
     const P: &str = "1111111111111111111111111111111111111111";
     const S: &str = "2222222222222222222222222222222222222222";
     const T: &str = "3333333333333333333333333333333333333333";
@@ -1403,6 +1265,8 @@ mod tests {
     const IMPORT: &str = "6666666666666666666666666666666666666666";
     const BLOB: &str = "7777777777777777777777777777777777777777";
     const RECEIPT_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const QUALIFICATION_DECISION: &str =
+        "https://github.com/EffortlessMetrics/ripr-swarm/issues/2769#issuecomment-2769";
 
     fn valid_packet() -> Result<StagedPromotionPacket, String> {
         let survivors = vec![
@@ -1456,13 +1320,10 @@ mod tests {
                 authority_kind: EXPECTED_AUTHORITY_KIND.to_string(),
                 instrument: EXPECTED_QUALIFICATION_INSTRUMENT.to_string(),
                 schema: EXPECTED_QUALIFICATION_SCHEMA.to_string(),
-                receipt_id: "swarm-2769-0.11.0".to_string(),
+                receipt_id: QUALIFICATION_DECISION.to_string(),
                 receipt_sha256: RECEIPT_DIGEST.to_string(),
                 qualified_s: S.to_string(),
                 qualified_t: T.to_string(),
-                mandatory_commands_executed: 12,
-                mandatory_commands_skipped: 0,
-                stale: false,
             },
             inventory: SurvivorAndImportInventory {
                 public_survivors_sha256,
@@ -1624,22 +1485,17 @@ mod tests {
             git_fixture_cmd(&repo, &["rev-parse", &format!("{t}:docs/PUBLIC_NOTICE.md")])?;
         let renamed_sha = git_fixture_cmd(&repo, &["rev-parse", &format!("{t}:docs/RENAMED.md")])?;
 
-        let receipt = ExternalQualificationReceipt {
-            schema: EXPECTED_QUALIFICATION_SCHEMA.to_string(),
-            issuer_repository: EXPECTED_ISSUER_REPOSITORY.to_string(),
-            authority_kind: EXPECTED_AUTHORITY_KIND.to_string(),
-            instrument: EXPECTED_QUALIFICATION_INSTRUMENT.to_string(),
-            receipt_id: "swarm-2769-0.11.0".to_string(),
-            qualified_s: s.clone(),
-            qualified_t: t.clone(),
-            outcome: "passed".to_string(),
-            mandatory_commands_executed: 12,
-            mandatory_commands_skipped: 0,
-            stale: false,
-        };
+        let mut receipt = super::super::source_promotion_acceptance::tests::fixture_for_candidate(
+            &s,
+            &t,
+            &format!("refs/tags/ripr-release-0.11.0-{s}"),
+        )?;
+        receipt["source_parent"] = serde_json::json!(p);
+        receipt["mode"] = serde_json::json!("fast_forward");
+        receipt["dry_merge"] = serde_json::json!({"preview_tree": t});
         let receipt_bytes = serde_json::to_vec_pretty(&receipt).map_err(|err| err.to_string())?;
         let receipt_sha256 = sha256_hex(&receipt_bytes);
-        let receipt_path = fixture.root.join("qualification-receipt.json");
+        let receipt_path = fixture.root.join("native-preflight.json");
         fs::write(&receipt_path, &receipt_bytes).map_err(|err| err.to_string())?;
 
         let survivors = vec![
@@ -1696,13 +1552,10 @@ mod tests {
                 authority_kind: EXPECTED_AUTHORITY_KIND.to_string(),
                 instrument: EXPECTED_QUALIFICATION_INSTRUMENT.to_string(),
                 schema: EXPECTED_QUALIFICATION_SCHEMA.to_string(),
-                receipt_id: "swarm-2769-0.11.0".to_string(),
+                receipt_id: QUALIFICATION_DECISION.to_string(),
                 receipt_sha256,
                 qualified_s: s,
                 qualified_t: t,
-                mandatory_commands_executed: 12,
-                mandatory_commands_skipped: 0,
-                stale: false,
             },
             inventory: SurvivorAndImportInventory {
                 public_survivors_sha256: compute_survivors_digest(&survivors)?,
@@ -1813,13 +1666,18 @@ mod tests {
             "qualification_issuer"
         );
 
-        let mut stale = valid_packet()?;
-        stale.qualification.stale = true;
+        let mut wrong_instrument = valid_packet()?;
+        wrong_instrument.qualification.instrument = "ripr-xtask-qualification".to_string();
         assert_eq!(
-            evaluate_staged_promotion_packet(&stale).phase,
+            evaluate_staged_promotion_packet(&wrong_instrument).phase,
             "qualification_issuer"
         );
-
+        let mut legacy_packet = valid_packet()?;
+        legacy_packet.schema = "ripr.staged_source_promotion_packet.v1".to_string();
+        assert_eq!(
+            evaluate_staged_promotion_packet(&legacy_packet).phase,
+            "schema"
+        );
         let mut wrong_st = valid_packet()?;
         wrong_st.qualification.qualified_t = A.to_string();
         assert_eq!(
@@ -1827,19 +1685,6 @@ mod tests {
             "qualification_issuer"
         );
 
-        let mut zero_cmd = valid_packet()?;
-        zero_cmd.qualification.mandatory_commands_executed = 0;
-        assert_eq!(
-            evaluate_staged_promotion_packet(&zero_cmd).phase,
-            "qualification_execution"
-        );
-
-        let mut skipped_cmd = valid_packet()?;
-        skipped_cmd.qualification.mandatory_commands_skipped = 1;
-        assert_eq!(
-            evaluate_staged_promotion_packet(&skipped_cmd).phase,
-            "qualification_execution"
-        );
         Ok(())
     }
 
@@ -1912,13 +1757,44 @@ mod tests {
         };
         assert!(err.contains("duplicate JSON object key: schema"), "{err}");
 
-        let nested_dup =
-            valid_json.replacen("\"stale\":false", "\"stale\":true,\"stale\":false", 1);
+        let receipt = &packet.qualification.receipt_sha256;
+        let field = format!("\"receipt_sha256\":\"{receipt}\"");
+        assert_eq!(valid_json.matches(field.as_str()).count(), 1);
+        let nested_dup = valid_json.replacen(field.as_str(), &format!("{field},{field}"), 1);
+        assert_ne!(nested_dup, valid_json);
         let Err(err) = parse_staged_promotion_packet(&nested_dup) else {
             return Err("nested duplicate key must be rejected".to_string());
         };
-        assert!(err.contains("duplicate JSON object key: stale"), "{err}");
+        assert!(
+            err.contains("duplicate JSON object key: receipt_sha256"),
+            "{err}"
+        );
         Ok(())
+    }
+
+    fn evaluate_fixture(
+        packet: &StagedPromotionPacket,
+        subject: &ExpectedStagedSubject,
+        preflight_path: &Path,
+        repo: &Path,
+    ) -> StagedPromotionConsumerVerdict {
+        evaluate_with_native_revalidation(
+            packet,
+            subject,
+            preflight_path,
+            repo,
+            |preflight, root| {
+                super::super::source_promotion_acceptance::revalidate_with_reader_and_tree(
+                    preflight,
+                    root,
+                    |reference, owner| {
+                        super::super::source_promotion_acceptance::tests::responses(
+                            preflight, reference, owner,
+                        )
+                    },
+                )
+            },
+        )
     }
 
     #[test]
@@ -1935,17 +1811,16 @@ mod tests {
         let live_subject = subject_of(&packet);
 
         // Positive control: valid real Git objects + valid receipt bytes + matching live subject -> admitted.
-        let verdict =
-            evaluate_staged_promotion_independently(&packet, &live_subject, &receipt_path, &repo);
+        let verdict = evaluate_fixture(&packet, &live_subject, &receipt_path, &repo);
         assert_eq!(verdict.status, "admitted", "{verdict:?}");
         assert_eq!(
             verdict.verification_scope,
-            "independent_receipt_bytes_and_git_verified"
+            "independent_native_handoff_and_git_verified"
         );
         assert!(
             verdict
                 .claim
-                .contains("not external API/cryptographic producer attestation"),
+                .contains("not cryptographic producer attestation"),
             "{}",
             verdict.claim
         );
@@ -1953,8 +1828,7 @@ mod tests {
         // Negative 0 (wrong-subject binding): valid packet+receipt+objects for a DIFFERENT return candidate -> rejected.
         let mut wrong_subject = live_subject.clone();
         wrong_subject.swarm_return_s = A.to_string();
-        let v =
-            evaluate_staged_promotion_independently(&packet, &wrong_subject, &receipt_path, &repo);
+        let v = evaluate_fixture(&packet, &wrong_subject, &receipt_path, &repo);
         assert_eq!(v.status, "rejected");
         assert_eq!(v.phase, "subject_binding");
 
@@ -1963,48 +1837,38 @@ mod tests {
         let mut bytes = fs::read(&receipt_path).map_err(|err| err.to_string())?;
         bytes.push(b' ');
         fs::write(&tampered_receipt, &bytes).map_err(|err| err.to_string())?;
-        let v = evaluate_staged_promotion_independently(
-            &packet,
-            &live_subject,
-            &tampered_receipt,
-            &repo,
-        );
+        let v = evaluate_fixture(&packet, &live_subject, &tampered_receipt, &repo);
         assert_eq!(v.status, "rejected");
-        assert_eq!(v.phase, "qualification_receipt_custody");
+        assert_eq!(v.phase, "native_handoff_custody");
         assert!(v.reason.contains("SHA-256 mismatch"), "{v:?}");
 
-        // Negative 2: external receipt with failed outcome (even with matching digest!) -> rejected.
-        let mut failed_receipt_val: ExternalQualificationReceipt =
+        // Negative 2: failed native row (even with a matching outer digest) -> rejected.
+        let mut failed_receipt_val: serde_json::Value =
             serde_json::from_slice(&fs::read(&receipt_path).map_err(|err| err.to_string())?)
                 .map_err(|err| err.to_string())?;
-        failed_receipt_val.outcome = "failed".to_string();
+        failed_receipt_val["acceptance"]["rows"][0]["status"] = serde_json::json!("failed");
         let failed_bytes =
             serde_json::to_vec_pretty(&failed_receipt_val).map_err(|err| err.to_string())?;
         let failed_path = fixture.root.join("failed-receipt.json");
         fs::write(&failed_path, &failed_bytes).map_err(|err| err.to_string())?;
         let mut packet_failed_receipt = packet.clone();
         packet_failed_receipt.qualification.receipt_sha256 = sha256_hex(&failed_bytes);
-        let v = evaluate_staged_promotion_independently(
+        let v = evaluate_fixture(
             &packet_failed_receipt,
             &subject_of(&packet_failed_receipt),
             &failed_path,
             &repo,
         );
         assert_eq!(v.status, "rejected");
-        assert_eq!(v.phase, "qualification_receipt_custody");
-        assert!(v.reason.contains("outcome is not passed"), "{v:?}");
+        assert_eq!(v.phase, "native_handoff_acceptance");
+        assert!(v.reason.contains("is incomplete"), "{v:?}");
 
         // Negative 3: spoofed survivor inventory omitting deleted docs/OBSOLETE.md -> rejected.
         let mut spoofed = packet.clone();
         spoofed.inventory.survivors.pop();
         spoofed.inventory.public_survivors_sha256 =
             compute_survivors_digest(&spoofed.inventory.survivors)?;
-        let v = evaluate_staged_promotion_independently(
-            &spoofed,
-            &subject_of(&spoofed),
-            &receipt_path,
-            &repo,
-        );
+        let v = evaluate_fixture(&spoofed, &subject_of(&spoofed), &receipt_path, &repo);
         assert_eq!(v.status, "rejected");
         assert_eq!(v.phase, "git_inventory");
         assert!(v.reason.contains("docs/OBSOLETE.md"), "{v:?}");
@@ -2020,7 +1884,7 @@ mod tests {
             compute_nested_imports_digest(&fake_import.inventory.nested_imports)?;
         fake_import.inventory.public_survivors_sha256 =
             compute_survivors_digest(&fake_import.inventory.survivors)?;
-        let v = evaluate_staged_promotion_independently(
+        let v = evaluate_fixture(
             &fake_import,
             &subject_of(&fake_import),
             &receipt_path,
@@ -2035,7 +1899,7 @@ mod tests {
         bad_del_mode.inventory.survivors[2].mode = "100755".to_string();
         bad_del_mode.inventory.public_survivors_sha256 =
             compute_survivors_digest(&bad_del_mode.inventory.survivors)?;
-        let v = evaluate_staged_promotion_independently(
+        let v = evaluate_fixture(
             &bad_del_mode,
             &subject_of(&bad_del_mode),
             &receipt_path,
@@ -2070,7 +1934,7 @@ mod tests {
             });
         swarm_as_retained.inventory.public_survivors_sha256 =
             compute_survivors_digest(&swarm_as_retained.inventory.survivors)?;
-        let v = evaluate_staged_promotion_independently(
+        let v = evaluate_fixture(
             &swarm_as_retained,
             &subject_of(&swarm_as_retained),
             &receipt_path,
@@ -2095,7 +1959,7 @@ mod tests {
             });
         conflicting_disp.inventory.public_survivors_sha256 =
             compute_survivors_digest(&conflicting_disp.inventory.survivors)?;
-        let v = evaluate_staged_promotion_independently(
+        let v = evaluate_fixture(
             &conflicting_disp,
             &subject_of(&conflicting_disp),
             &receipt_path,
@@ -2125,7 +1989,7 @@ mod tests {
         )?;
         let mut packet_swapped = packet.clone();
         packet_swapped.github_preview_k.commit_sha = swapped_k;
-        let v = evaluate_staged_promotion_independently(
+        let v = evaluate_fixture(
             &packet_swapped,
             &subject_of(&packet_swapped),
             &receipt_path,
@@ -2151,10 +2015,21 @@ mod tests {
         if let Some(a) = &mut packet_moved_p.observed_public_a {
             a.parents[0] = moved_p;
         }
-        let v = evaluate_staged_promotion_independently(
+        // Bind the retained preflight to this changed P so the negative
+        // reaches the independent Git ancestry check instead of stopping at
+        // the earlier native-preflight subject comparison.
+        let mut moved_preflight: serde_json::Value =
+            serde_json::from_slice(&fs::read(&receipt_path).map_err(|err| err.to_string())?)
+                .map_err(|err| err.to_string())?;
+        moved_preflight["source_parent"] = serde_json::json!(packet_moved_p.public_base_p);
+        let moved_bytes = serde_json::to_vec(&moved_preflight).map_err(|err| err.to_string())?;
+        let moved_path = fixture.root.join("moved-p-preflight.json");
+        fs::write(&moved_path, &moved_bytes).map_err(|err| err.to_string())?;
+        packet_moved_p.qualification.receipt_sha256 = sha256_hex(&moved_bytes);
+        let v = evaluate_fixture(
             &packet_moved_p,
             &subject_of(&packet_moved_p),
-            &receipt_path,
+            &moved_path,
             &repo,
         );
         assert_eq!(v.status, "rejected");

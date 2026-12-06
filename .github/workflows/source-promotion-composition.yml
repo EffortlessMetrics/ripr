@@ -94,6 +94,7 @@ jobs:
       - name: Verify promotion merge composition from trusted base script
         id: verify
         env:
+          GH_TOKEN: ${{ github.token }}
           PR_BODY_FILE: ${{ steps.live.outputs.body_file }}
           PREV_PR_BODY: ${{ github.event.changes.body.from }}
           HEAD_REF: ${{ steps.live.outputs.head_ref }}
