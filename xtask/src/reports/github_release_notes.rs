@@ -187,8 +187,7 @@ fn create_github_release_with_runner(
         tag.to_string(),
         "--repo".to_string(),
         repository.to_string(),
-        "--target".to_string(),
-        target.to_string(),
+        "--verify-tag".to_string(),
         "--title".to_string(),
         format!("ripr {version}"),
         "--notes-file".to_string(),
@@ -1659,8 +1658,8 @@ mod tests {
         assert_eq!(transport_args[0..3], ["release", "create", TAG]);
         assert!(transport_args.contains(&"--repo".to_string()));
         assert!(transport_args.contains(&RELEASE_REPOSITORY.to_string()));
-        assert!(transport_args.contains(&"--target".to_string()));
-        assert!(transport_args.contains(&CANDIDATE.to_string()));
+        assert!(transport_args.contains(&"--verify-tag".to_string()));
+        assert!(!transport_args.contains(&"--target".to_string()));
         assert!(transport_args.contains(&"--title".to_string()));
         assert!(transport_args.contains(&format!("ripr {VERSION}")));
         assert!(!transport_args.contains(&"--prerelease".to_string()));
