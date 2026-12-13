@@ -301,7 +301,7 @@ fn release_server_workflow_isolates_attestation_from_upload() -> Result<(), Stri
     }
     if !upload.contains("if: github.event_name == 'workflow_dispatch'") {
         return Err(
-            "upload must require explicit dispatch so tag-push execution cannot bypass release-notes admission"
+            "upload must require explicit dispatch because the authorized runbook orders artifact upload after release-notes admission and public readback"
                 .to_string(),
         );
     }

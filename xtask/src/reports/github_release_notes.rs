@@ -185,7 +185,11 @@ fn create_github_release_with_runner(
     if prerelease {
         create_args.push("--prerelease".to_string());
     }
-    create(&create_args)
+    create(&create_args).map_err(|error| {
+        format!(
+            "GitHub Release creation failed before returning success; transport failure timing is not proof that no remote mutation occurred, so do not retry blindly or mutate again before inspecting the public tag/release state and obtaining the existing corrective-release decision: {error}"
+        )
+    })
 }
 
 fn verify_github_release_notes(args: &[String]) -> Result<(), String> {
