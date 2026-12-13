@@ -1230,6 +1230,7 @@ mod tests {
         let wrong_digest = "4444444444444444444444444444444444444444444444444444444444444444";
         let whitespace = "  \n\t".to_string();
         let placeholder = good.replace("Compatibility", "TODO Compatibility");
+        let unresolved_template = good.replace("0.11.0", "<version>");
         let wrong_version = good.replace("0.11.0", "0.10.0");
         let suffixed_version = good.replace("0.11.0", "0.11.0-hotfix");
         let improperly_formatted_heading = good.replacen("# ripr", "#ripr", 1);
@@ -1244,6 +1245,12 @@ mod tests {
                 "placeholder",
                 placeholder.clone(),
                 authority_json(&sha256_bytes(placeholder.as_bytes())),
+                "unresolved placeholder",
+            ),
+            (
+                "unresolved-template",
+                unresolved_template.clone(),
+                authority_json(&sha256_bytes(unresolved_template.as_bytes())),
                 "unresolved placeholder",
             ),
             (
