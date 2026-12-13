@@ -656,17 +656,17 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
     options.insert(Options::ENABLE_FOOTNOTES);
     options.insert(Options::ENABLE_STRIKETHROUGH);
     options.insert(Options::ENABLE_TASKLISTS);
+    options.insert(Options::ENABLE_GFM);
     let mut heading_text = None;
     for event in Parser::new_ext(text, options) {
         match event {
             Event::Start(Tag::Heading { .. }) => heading_text = Some(String::new()),
-            Event::End(TagEnd::Heading(_)) => {
+            Event::End(TagEnd::Heading(_))
                 if heading_text
                     .take()
-                    .is_some_and(|heading| markdown_text_binds_version(&heading, version, tag))
-                {
-                    return true;
-                }
+                    .is_some_and(|heading| markdown_text_binds_version(&heading, version, tag)) =>
+            {
+                return true;
             }
             Event::Text(text_fragment) | Event::Code(text_fragment) => {
                 if let Some(heading) = heading_text.as_mut() {
