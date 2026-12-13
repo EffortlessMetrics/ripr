@@ -650,42 +650,173 @@ fn contains_word(lower: &str, word: &str) -> bool {
 }
 
 fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool {
-    text.lines().any(|line| {
+    let mut fence = None;
+    let mut paragraph = String::new();
+    for line in text.lines() {
         let spaces = line
             .chars()
             .take_while(|character| *character == ' ')
             .count();
-        if spaces > 3 {
-            return false;
-        }
         let trimmed = line.get(spaces..).unwrap_or_default();
-        let hashes = trimmed
-            .chars()
-            .take_while(|character| *character == '#')
-            .count();
-        if hashes == 0 || hashes > 6 {
-            return false;
+        if let Some((fence_character, fence_len)) = fence {
+            if spaces <= 3 && is_closing_fence(trimmed, fence_character, fence_len) {
+                fence = None;
+            }
+            paragraph.clear();
+            continue;
         }
-        let after_hashes = trimmed.get(hashes..).unwrap_or_default();
-        if !after_hashes
-            .chars()
-            .next()
-            .is_some_and(|character| character.is_whitespace())
+        if spaces <= 3
+            && let Some((fence_character, fence_len)) = opening_fence(trimmed)
         {
-            return false;
+            fence = Some((fence_character, fence_len));
+            paragraph.clear();
+            continue;
         }
-        let heading = after_hashes.trim_start();
-        !heading.is_empty()
-            && heading.split_whitespace().any(|token| {
-                let token = token.trim_matches(|character| {
-                    matches!(
-                        character,
-                        '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | ':' | '"' | '\''
-                    )
-                });
-                token == version || token == tag
-            })
-    })
+        if let Some(heading) = atx_heading_text(trimmed, spaces) {
+            if markdown_text_binds_version(heading, version, tag) {
+                return true;
+            }
+            paragraph.clear();
+            continue;
+        }
+        if spaces <= 3 && is_setext_underline(trimmed) {
+            if markdown_text_binds_version(&paragraph, version, tag) {
+                return true;
+            }
+            paragraph.clear();
+            continue;
+        }
+        if line.trim().is_empty() || spaces >= 4 || starts_markdown_container(line.trim_start()) {
+            paragraph.clear();
+            continue;
+        }
+        if !paragraph.is_empty() {
+            paragraph.push(' ');
+        }
+        paragraph.push_str(line.trim());
+    }
+    false
+}
+
+fn atx_heading_text(trimmed: &str, spaces: usize) -> Option<&str> {
+    if spaces > 3 {
+        return None;
+    }
+    let hashes = trimmed
+        .chars()
+        .take_while(|character| *character == '#')
+        .count();
+    if hashes == 0 || hashes > 6 {
+        return None;
+    }
+    let after_hashes = trimmed.get(hashes..).unwrap_or_default();
+    if !after_hashes
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_whitespace())
+    {
+        return None;
+    }
+    let heading = after_hashes.trim_start();
+    if heading.is_empty() {
+        None
+    } else {
+        Some(heading)
+    }
+}
+
+fn markdown_text_binds_version(text: &str, version: &str, tag: &str) -> bool {
+    !text.trim().is_empty()
+        && text.split_whitespace().any(|token| {
+            let token = token.trim_matches(|character| {
+                matches!(
+                    character,
+                    '(' | ')'
+                        | '['
+                        | ']'
+                        | '{'
+                        | '}'
+                        | ','
+                        | ';'
+                        | ':'
+                        | '"'
+                        | '\''
+                        | '`'
+                        | '*'
+                        | '_'
+                )
+            });
+            token == version || token == tag
+        })
+}
+
+fn opening_fence(trimmed: &str) -> Option<(char, usize)> {
+    let fence_character = trimmed.chars().next()?;
+    if fence_character != '`' && fence_character != '~' {
+        return None;
+    }
+    let fence_len = trimmed
+        .chars()
+        .take_while(|character| *character == fence_character)
+        .count();
+    if fence_len < 3 {
+        return None;
+    }
+    let info = trimmed.get(fence_len..).unwrap_or_default();
+    if fence_character == '`' && info.contains('`') {
+        return None;
+    }
+    Some((fence_character, fence_len))
+}
+
+fn is_closing_fence(trimmed: &str, fence_character: char, fence_len: usize) -> bool {
+    let closing_len = trimmed
+        .chars()
+        .take_while(|character| *character == fence_character)
+        .count();
+    closing_len >= fence_len
+        && trimmed
+            .get(closing_len..)
+            .unwrap_or_default()
+            .trim()
+            .is_empty()
+}
+
+fn is_setext_underline(trimmed: &str) -> bool {
+    let Some(marker) = trimmed.chars().next() else {
+        return false;
+    };
+    if marker != '=' && marker != '-' {
+        return false;
+    }
+    let marker_len = trimmed
+        .chars()
+        .take_while(|character| *character == marker)
+        .count();
+    marker_len > 0
+        && trimmed
+            .get(marker_len..)
+            .unwrap_or_default()
+            .trim()
+            .is_empty()
+}
+
+fn starts_markdown_container(trimmed: &str) -> bool {
+    if trimmed.starts_with('>')
+        || trimmed.starts_with("- ")
+        || trimmed.starts_with("* ")
+        || trimmed.starts_with("+ ")
+    {
+        return true;
+    }
+    let digits = trimmed
+        .chars()
+        .take_while(|character| character.is_ascii_digit())
+        .count();
+    digits > 0
+        && trimmed
+            .get(digits..)
+            .is_some_and(|rest| rest.starts_with(". ") || rest.starts_with(") "))
 }
 
 fn read_utf8_file(path: &Path, label: &str) -> Result<String, String> {
@@ -2057,6 +2188,32 @@ mod tests {
             validate_distinct_output_paths(&[&input], &[&receipt, &receipt]).is_err(),
             "duplicate outputs"
         );
+    }
+
+    #[test]
+    fn markdown_heading_binding_uses_rendered_heading_blocks() {
+        for accepted in [
+            "# ripr `v0.11.0`\n\nBody.\n",
+            "ripr v0.11.0\n============\n\nBody.\n",
+            "ripr\nv0.11.0\n------------\n\nBody.\n",
+            "# **ripr v0.11.0**\n\nBody.\n",
+        ] {
+            assert!(
+                markdown_heading_binds_version(accepted, VERSION, TAG),
+                "accepted form must bind the version: {accepted:?}"
+            );
+        }
+        for rejected in [
+            "```\n# v0.11.0\n```\n# v0.10.0\n",
+            "~~~markdown\n# v0.11.0\n~~~\n# v0.10.0\n",
+            "    # v0.11.0\n# v0.10.0\n",
+            "- v0.11.0\n---\n",
+        ] {
+            assert!(
+                !markdown_heading_binds_version(rejected, VERSION, TAG),
+                "non-heading or wrong rendered heading must not bind: {rejected:?}"
+            );
+        }
     }
 
     #[test]
