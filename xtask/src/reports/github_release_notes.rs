@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -650,127 +651,37 @@ fn contains_word(lower: &str, word: &str) -> bool {
 }
 
 fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool {
-    let mut fence = None;
-    let mut in_html_comment = false;
-    let mut in_table = false;
-    let mut paragraph = String::new();
-    for raw_line in text.lines() {
-        let raw_spaces = raw_line
-            .chars()
-            .take_while(|character| *character == ' ')
-            .count();
-        let raw_trimmed = raw_line.get(raw_spaces..).unwrap_or_default();
-        if let Some((fence_character, fence_len)) = fence {
-            if raw_spaces <= 3 && is_closing_fence(raw_trimmed, fence_character, fence_len) {
-                fence = None;
+    let mut options = Options::empty();
+    options.insert(Options::ENABLE_TABLES);
+    options.insert(Options::ENABLE_FOOTNOTES);
+    options.insert(Options::ENABLE_STRIKETHROUGH);
+    options.insert(Options::ENABLE_TASKLISTS);
+    let mut heading_text = None;
+    for event in Parser::new_ext(text, options) {
+        match event {
+            Event::Start(Tag::Heading { .. }) => heading_text = Some(String::new()),
+            Event::End(TagEnd::Heading(_)) => {
+                if heading_text
+                    .take()
+                    .is_some_and(|heading| markdown_text_binds_version(&heading, version, tag))
+                {
+                    return true;
+                }
             }
-            paragraph.clear();
-            continue;
-        }
-
-        let line = strip_html_comments(raw_line, &mut in_html_comment);
-        let spaces = line
-            .chars()
-            .take_while(|character| *character == ' ')
-            .count();
-        let trimmed = line.get(spaces..).unwrap_or_default();
-        if in_table {
-            if trimmed.is_empty() {
-                in_table = false;
-                paragraph.clear();
-                continue;
+            Event::Text(text_fragment) | Event::Code(text_fragment) => {
+                if let Some(heading) = heading_text.as_mut() {
+                    heading.push_str(&text_fragment);
+                }
             }
-            if trimmed.contains('|') {
-                paragraph.clear();
-                continue;
+            Event::SoftBreak | Event::HardBreak => {
+                if let Some(heading) = heading_text.as_mut() {
+                    heading.push(' ');
+                }
             }
-            in_table = false;
+            _ => {}
         }
-        if spaces <= 3
-            && let Some((fence_character, fence_len)) = opening_fence(trimmed)
-        {
-            fence = Some((fence_character, fence_len));
-            paragraph.clear();
-            continue;
-        }
-        if spaces <= 3 && is_table_delimiter(trimmed) {
-            in_table = true;
-            paragraph.clear();
-            continue;
-        }
-        if let Some(heading) = atx_heading_text(trimmed, spaces) {
-            if markdown_text_binds_version(heading, version, tag) {
-                return true;
-            }
-            paragraph.clear();
-            continue;
-        }
-        if spaces <= 3 && is_setext_underline(trimmed) {
-            if markdown_text_binds_version(&paragraph, version, tag) {
-                return true;
-            }
-            paragraph.clear();
-            continue;
-        }
-        if line.trim().is_empty() || spaces >= 4 || starts_markdown_container(line.trim_start()) {
-            paragraph.clear();
-            continue;
-        }
-        if !paragraph.is_empty() {
-            paragraph.push(' ');
-        }
-        paragraph.push_str(line.trim());
     }
     false
-}
-
-fn strip_html_comments(line: &str, in_comment: &mut bool) -> String {
-    let mut visible = String::new();
-    let mut rest = line;
-    loop {
-        if *in_comment {
-            let Some(end) = rest.find("-->") else {
-                return visible;
-            };
-            *in_comment = false;
-            rest = rest.get(end + 3..).unwrap_or_default();
-        } else {
-            let Some(start) = rest.find("<!--") else {
-                visible.push_str(rest);
-                return visible;
-            };
-            visible.push_str(rest.get(..start).unwrap_or_default());
-            *in_comment = true;
-            rest = rest.get(start + 4..).unwrap_or_default();
-        }
-    }
-}
-
-fn atx_heading_text(trimmed: &str, spaces: usize) -> Option<&str> {
-    if spaces > 3 {
-        return None;
-    }
-    let hashes = trimmed
-        .chars()
-        .take_while(|character| *character == '#')
-        .count();
-    if hashes == 0 || hashes > 6 {
-        return None;
-    }
-    let after_hashes = trimmed.get(hashes..).unwrap_or_default();
-    if !after_hashes
-        .chars()
-        .next()
-        .is_some_and(|character| character.is_whitespace())
-    {
-        return None;
-    }
-    let heading = after_hashes.trim_start();
-    if heading.is_empty() {
-        None
-    } else {
-        Some(heading)
-    }
 }
 
 fn markdown_text_binds_version(text: &str, version: &str, tag: &str) -> bool {
@@ -796,91 +707,6 @@ fn markdown_text_binds_version(text: &str, version: &str, tag: &str) -> bool {
             });
             token == version || token == tag
         })
-}
-
-fn opening_fence(trimmed: &str) -> Option<(char, usize)> {
-    let fence_character = trimmed.chars().next()?;
-    if fence_character != '`' && fence_character != '~' {
-        return None;
-    }
-    let fence_len = trimmed
-        .chars()
-        .take_while(|character| *character == fence_character)
-        .count();
-    if fence_len < 3 {
-        return None;
-    }
-    let info = trimmed.get(fence_len..).unwrap_or_default();
-    if fence_character == '`' && info.contains('`') {
-        return None;
-    }
-    Some((fence_character, fence_len))
-}
-
-fn is_closing_fence(trimmed: &str, fence_character: char, fence_len: usize) -> bool {
-    let closing_len = trimmed
-        .chars()
-        .take_while(|character| *character == fence_character)
-        .count();
-    closing_len >= fence_len
-        && trimmed
-            .get(closing_len..)
-            .unwrap_or_default()
-            .trim()
-            .is_empty()
-}
-
-fn is_setext_underline(trimmed: &str) -> bool {
-    let Some(marker) = trimmed.chars().next() else {
-        return false;
-    };
-    if marker != '=' && marker != '-' {
-        return false;
-    }
-    let marker_len = trimmed
-        .chars()
-        .take_while(|character| *character == marker)
-        .count();
-    marker_len > 0
-        && trimmed
-            .get(marker_len..)
-            .unwrap_or_default()
-            .trim()
-            .is_empty()
-}
-
-fn is_table_delimiter(trimmed: &str) -> bool {
-    if !trimmed.contains('|') {
-        return false;
-    }
-    let cells = trimmed
-        .trim_matches('|')
-        .split('|')
-        .map(str::trim)
-        .collect::<Vec<_>>();
-    !cells.is_empty()
-        && cells.iter().all(|cell| {
-            let cell = cell.trim_start_matches(':').trim_end_matches(':');
-            cell.len() >= 3 && cell.bytes().all(|byte| byte == b'-')
-        })
-}
-
-fn starts_markdown_container(trimmed: &str) -> bool {
-    if trimmed.starts_with('>')
-        || trimmed.starts_with("- ")
-        || trimmed.starts_with("* ")
-        || trimmed.starts_with("+ ")
-    {
-        return true;
-    }
-    let digits = trimmed
-        .chars()
-        .take_while(|character| character.is_ascii_digit())
-        .count();
-    digits > 0
-        && trimmed
-            .get(digits..)
-            .is_some_and(|rest| rest.starts_with(". ") || rest.starts_with(") "))
 }
 
 fn read_utf8_file(path: &Path, label: &str) -> Result<String, String> {
@@ -2276,6 +2102,7 @@ mod tests {
             "- v0.11.0\n---\n",
             "# ripr v0.10.0\n\n| Version | Compatibility |\n| --- | --- |\n| v0.11.0 | supported |\n---\n",
             "<!-- # v0.11.0 -->\n# ripr v0.10.0\n",
+            "<div>\n# v0.11.0\n</div>\n# ripr v0.10.0\n",
         ] {
             assert!(
                 !markdown_heading_binds_version(rejected, VERSION, TAG),
