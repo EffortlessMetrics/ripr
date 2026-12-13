@@ -780,6 +780,31 @@ fn read_admission_receipt(admission_path: &Path) -> AdmissionReadback {
         if string_field(&admission, "status") != Some("admitted") {
             violations.push("release-notes admission receipt status is not admitted".to_string());
         }
+        let receipt_violations_empty = admission
+            .get("violations")
+            .and_then(Value::as_array)
+            .is_some_and(|listed| listed.is_empty());
+        if !receipt_violations_empty {
+            violations.push(
+                "release-notes admission receipt does not retain an empty violation list"
+                    .to_string(),
+            );
+        }
+        let copy_acceptance_complete = admission
+            .get("copy_acceptance_issues")
+            .and_then(Value::as_array)
+            .is_some_and(|issues| {
+                issues.iter().all(Value::is_u64)
+                    && REQUIRED_COPY_ACCEPTANCE_ISSUES.iter().all(|required| {
+                        issues.iter().any(|issue| issue.as_u64() == Some(*required))
+                    })
+            });
+        if !copy_acceptance_complete {
+            violations.push(
+                "release-notes admission receipt does not retain the required #1466/#1805 copy acceptance identities"
+                    .to_string(),
+            );
+        }
         readback.version = string_field(&admission, "version").map(str::to_string);
         readback.tag = string_field(&admission, "tag").map(str::to_string);
         readback.target_commitish =
@@ -887,7 +912,23 @@ fn read_admission_receipt(admission_path: &Path) -> AdmissionReadback {
                         );
                     }
                     match String::from_utf8(bytes) {
-                        Ok(text) => readback.notes_text = Some(text),
+                        Ok(text) => {
+                            violations.extend(validate_notes_text(&text).into_iter().map(
+                                |violation| {
+                                    format!("immutable admitted release-notes copy {violation}")
+                                },
+                            ));
+                            if let (Some(version), Some(tag)) =
+                                (readback.version.as_deref(), readback.tag.as_deref())
+                                && !markdown_heading_binds_version(&text, version, tag)
+                            {
+                                violations.push(
+                                    "immutable admitted release-notes copy no longer carries a Markdown heading naming its receipt version or tag"
+                                        .to_string(),
+                                );
+                            }
+                            readback.notes_text = Some(text);
+                        }
                         Err(_) => violations.push(
                             "immutable admitted release-notes copy is no longer valid UTF-8"
                                 .to_string(),
@@ -1758,6 +1799,68 @@ mod tests {
         assert!(
             !admitted_path.exists(),
             "rejected admission must not create a publishable copy"
+        );
+    }
+
+    #[test]
+    fn verifier_and_create_revalidate_copy_semantics_not_only_matching_digests() {
+        let notes = positive_notes();
+        let (admission_path, admitted_path) = write_valid_admission_fixture(
+            "notes-semantically-substituted-copy-input",
+            VERSION,
+            TAG,
+            false,
+            &notes,
+        );
+        let whitespace = " \n\t";
+        assert!(
+            fs::write(&admitted_path, whitespace).is_ok(),
+            "replace admitted copy with whitespace"
+        );
+        let admission_text_result = fs::read_to_string(&admission_path);
+        assert!(admission_text_result.is_ok(), "read admission fixture");
+        let mut admission = test_json_value(&admission_text_result.unwrap_or_default());
+        admission["notes_sha256"] = serde_json::json!(sha256_bytes(whitespace.as_bytes()));
+        admission["notes_len"] = serde_json::json!(whitespace.len());
+        let serialized_result = serde_json::to_string_pretty(&admission);
+        assert!(serialized_result.is_ok(), "serialize admission fixture");
+        assert!(
+            fs::write(&admission_path, serialized_result.unwrap_or_default()).is_ok(),
+            "bind mutated receipt to the whitespace digest"
+        );
+
+        let readback = read_admission_receipt(&admission_path);
+        assert!(
+            readback
+                .violations
+                .iter()
+                .any(|violation| violation.contains("whitespace-only")),
+            "digest-matched whitespace must still be rejected: {:?}",
+            readback.violations
+        );
+        let mut transport_attempted = false;
+        let create_result =
+            create_github_release_with_runner(&readback, RELEASE_REPOSITORY, |_| {
+                transport_attempted = true;
+                Ok(())
+            });
+        assert!(create_result.is_err(), "whitespace copy must not create");
+        assert!(
+            !transport_attempted,
+            "remote mutation must not be attempted"
+        );
+
+        let root = crate::tests::temp_dir("notes-semantically-substituted-copy-release");
+        let release_path = root.join("release.json");
+        write_test_file(&release_path, release_json(whitespace).as_bytes());
+        let verification = evaluate_verification(&admission_path, &release_path);
+        assert!(
+            verification
+                .violations
+                .iter()
+                .any(|violation| violation.contains("whitespace-only")),
+            "verification must retain the admission failure: {:?}",
+            verification.violations
         );
     }
 
