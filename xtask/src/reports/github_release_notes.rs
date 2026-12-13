@@ -2,7 +2,7 @@
 //!
 //! This command family is a fail-closed controller boundary. Admission produces
 //! a byte-exact immutable copy and receipt before any remote mutation; creation
-//! revalidates that copy before invoking the explicitly authorized GitHub
+//! revalidates that copy before invoking the runbook's existing GitHub
 //! transport; the verifier compares the public GitHub readback with those
 //! authorized bytes and records failure as a publication hold. It never edits,
 //! deletes, retargets, or retries a GitHub Release.

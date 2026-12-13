@@ -137,9 +137,10 @@ transport step).
 Once the exact release already exists, the legacy stable asset upload behavior
 (including `--clobber` for its validated asset set) is unchanged. The workflow
 upload job runs only for explicit `workflow_dispatch` execution: a tag push may
-still build and attest subjects, but it cannot upload assets before the
-admitted-notes Release exists and its public body has been verified. Exact RC
-event authority, validated subjects and publication transport remain
+still build and attest subjects, but it cannot create or upload to a missing
+Release. The workflow itself proves only that the Release exists; the authorized
+runbook orders the explicit dispatch after byte-exact public body verification.
+Exact RC event authority, validated subjects and publication transport remain
 #1631/#1644/#1646 work. Do not use the publication workflow as qualification
 proof.
 

@@ -674,10 +674,10 @@ retry an irreversible mutation, or manufacture a rollback.
 
 The tag push can also start the push-triggered server build/attestation
 workflow before the GitHub Release exists. Its upload job is dispatch-only so
-that path cannot bypass release-notes admission or byte-exact public body
-verification. That automatic run is not the server-artifact receipt; the
-explicitly authorized dispatch below, after byte-exact body verification, is
-the receipted channel execution.
+that path cannot create or upload to a missing Release. The workflow proves
+only Release existence; the authorized ordering control is this runbook's
+explicit dispatch below after byte-exact public body verification. That
+automatic run is not the server-artifact receipt.
 
 ```bash
 set -euo pipefail
