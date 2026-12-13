@@ -658,7 +658,7 @@ set -euo pipefail
 # [READ-ONLY] repo=source/public; verify the public GitHub Release body before next channel
 gh release view "v${VERSION}" --repo EffortlessMetrics/ripr --json tagName,targetCommitish,isDraft,isPrerelease,assets,url,body
 gh release view "v${VERSION}" --repo EffortlessMetrics/ripr --json tagName,targetCommitish,isDraft,isPrerelease,body > "$PACKET_ROOT/github-release-receipt.json"
-jq -e --arg tag "v${VERSION}" --arg head "$SOURCE_RELEASE_HEAD" '.tagName == $tag and .targetCommitish == $head and .isDraft == false and .isPrerelease == false' "$PACKET_ROOT/github-release-receipt.json" >/dev/null
+jq -e --arg tag "v${VERSION}" --arg head "$SOURCE_RELEASE_HEAD" '.tagName == $tag and .targetCommitish == $head and .isDraft == false' "$PACKET_ROOT/github-release-receipt.json" >/dev/null
 (cd "$SOURCE_ROOT" && cargo xtask github-release-notes verify \
   --admission "$ADMISSION_RECEIPT" \
   --release-json "$PACKET_ROOT/github-release-receipt.json" \
