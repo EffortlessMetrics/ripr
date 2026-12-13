@@ -129,11 +129,20 @@ Current development `alpha.2` metadata cannot stand in for a final suffix-free
 product checkout.
 
 The legacy `release-upload-assets` CLI stops channel-suffixed inputs **before**
-calling GitHub. Repairing producer placement transport does not make that
-opportunistic create/clobber uploader an RC publisher. Exact RC event authority,
-validated subjects and publication transport remain #1631/#1644/#1646 work.
-Existing explicit product producer invocations and stable upload behavior remain
-unchanged. Do not use the publication workflow as qualification proof.
+calling GitHub. It never creates a GitHub Release: a missing or unverifiable
+release is a fail-closed publication stop because release creation must come
+from the admitted release-notes runbook (the `github-release-notes admit`
+xtask step, then the explicitly authorized `github-release-notes create`
+transport step).
+Once the exact release already exists, the legacy stable asset upload behavior
+(including `--clobber` for its validated asset set) is unchanged. The workflow
+upload job runs only for explicit `workflow_dispatch` execution: a tag push may
+still build and attest subjects, but it cannot create or upload to a missing
+Release. The workflow itself proves only that the Release exists; the authorized
+runbook orders the explicit dispatch after byte-exact public body verification.
+Exact RC event authority, validated subjects and publication transport remain
+#1631/#1644/#1646 work. Do not use the publication workflow as qualification
+proof.
 
 ## Final server subject preparation (nonpublishing)
 

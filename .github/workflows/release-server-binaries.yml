@@ -135,7 +135,12 @@ jobs:
 
   upload:
     # Publishes only after attestation verification. contents: write lives here
-    # alone; it holds no OIDC token.
+    # alone; it holds no OIDC token. Upload is dispatch-only because a tag push
+    # can precede release-notes admission and public body verification. The
+    # xtask uploader never creates a Release; the intended exact release must
+    # already exist or upload fails closed. Existence alone is not notes
+    # verification.
+    if: github.event_name == 'workflow_dispatch'
     needs: attest
     runs-on: ubuntu-latest
     permissions:

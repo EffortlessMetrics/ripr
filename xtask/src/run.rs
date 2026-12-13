@@ -206,6 +206,32 @@ pub(crate) fn run_owned(program: &str, args: &[String]) -> Result<(), String> {
     run_process_status(program, args).map_err(|error| error.message)
 }
 
+pub(crate) fn run_owned_with_stdin(
+    program: &str,
+    args: &[String],
+    input: &[u8],
+) -> Result<(), String> {
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("failed to launch {program}: {error}"))?;
+    let write_result = match child.stdin.take() {
+        Some(mut stdin) => stdin.write_all(input),
+        None => Err(std::io::Error::new(
+            std::io::ErrorKind::BrokenPipe,
+            "process stdin was unavailable",
+        )),
+    };
+    let status = child
+        .wait()
+        .map_err(|error| format!("failed to wait for {program}: {error}"))?;
+    if !status.success() {
+        return Err(format!("{program} {} failed with {status}", args.join(" ")));
+    }
+    write_result.map_err(|error| format!("failed to pass exact stdin bytes to {program}: {error}"))
+}
+
 pub(crate) fn run_in_dir(program: &Path, args: &[&str], cwd: &Path) -> Result<ExitStatus, String> {
     run_in_dir_with_envs(program, args, cwd, &[])
 }

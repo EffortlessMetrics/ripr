@@ -299,6 +299,15 @@ fn release_server_workflow_isolates_attestation_from_upload() -> Result<(), Stri
     if !upload.contains("contents: write") || !upload.contains("needs: attest") {
         return Err("upload must be the contents:write job and depend on attest".to_string());
     }
+    if !upload
+        .lines()
+        .any(|line| line == "    if: github.event_name == 'workflow_dispatch'")
+    {
+        return Err(
+            "upload must require explicit dispatch because the authorized runbook orders artifact upload after release-notes admission and public readback"
+                .to_string(),
+        );
+    }
     if workflow.contains("release-upload-assets") != upload.contains("release-upload-assets") {
         return Err("release-upload-assets must appear only in the upload job".to_string());
     }

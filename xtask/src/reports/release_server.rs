@@ -328,29 +328,35 @@ pub(crate) fn render_release_server_assembly(
 
 pub(crate) fn release_upload_assets(args: &[String]) -> Result<(), String> {
     let version = normalize_release_version(&required_release_arg(args, "version", "RAW_VERSION")?);
+    let paths = release_server_public_asset_paths(Path::new("dist"), &version)?;
+    release_upload_assets_with_runner(
+        &version,
+        &paths,
+        |args| command_success_owned("gh", args),
+        |args| run_owned("gh", args),
+    )
+}
+
+fn release_upload_assets_with_runner(
+    version: &str,
+    paths: &[PathBuf],
+    mut release_exists: impl FnMut(&[String]) -> Result<bool, String>,
+    mut upload: impl FnMut(&[String]) -> Result<(), String>,
+) -> Result<(), String> {
     let tag = format!("v{version}");
-    if !command_success_owned(
-        "gh",
-        &["release".to_string(), "view".to_string(), tag.clone()],
-    )? {
-        run_owned(
-            "gh",
-            &[
-                "release".to_string(),
-                "create".to_string(),
-                tag.clone(),
-                "--title".to_string(),
-                format!("ripr {version}"),
-            ],
-        )?;
+    let view_args = vec!["release".to_string(), "view".to_string(), tag.clone()];
+    if !release_exists(&view_args)? {
+        return Err(format!(
+            "refusing to upload release assets because GitHub Release `{tag}` does not already exist or could not be verified; create it only through the admitted release-notes runbook (`cargo xtask github-release-notes admit` plus the explicitly authorized `cargo xtask github-release-notes create` step). This uploader never creates a release or substitutes release notes"
+        ));
     }
 
     let mut upload_args = vec!["release".to_string(), "upload".to_string(), tag];
-    for path in release_server_public_asset_paths(Path::new("dist"), &version)? {
+    for path in paths {
         upload_args.push(path.to_string_lossy().to_string());
     }
     upload_args.push("--clobber".to_string());
-    run_owned("gh", &upload_args)
+    upload(&upload_args)
 }
 
 pub(crate) fn release_server_public_asset_paths(
@@ -1351,4 +1357,51 @@ pub(crate) fn read_trimmed(path: &Path) -> Result<String, String> {
     fs::read_to_string(path)
         .map(|text| text.trim().to_string())
         .map_err(|err| format!("failed to read {}: {err}", path.display()))
+}
+
+#[cfg(test)]
+mod upload_assets_tests {
+    use super::release_upload_assets_with_runner;
+    use std::path::PathBuf;
+
+    #[test]
+    fn missing_or_unverified_release_refuses_before_upload() {
+        let mut upload_attempted = false;
+        let result = release_upload_assets_with_runner(
+            "0.11.0",
+            &[PathBuf::from("dist/asset.tar.gz")],
+            |_| Ok(false),
+            |_| {
+                upload_attempted = true;
+                Ok(())
+            },
+        );
+        assert!(result.is_err(), "missing release must refuse asset upload");
+        let error = result.err().unwrap_or_else(|| "missing error".to_string());
+        assert!(error.contains("never creates a release"), "{error}");
+        assert!(!upload_attempted);
+    }
+
+    #[test]
+    fn existing_release_uploads_assets_without_create() {
+        let mut upload_args = None;
+        let result = release_upload_assets_with_runner(
+            "0.11.0",
+            &[PathBuf::from("dist/asset.tar.gz")],
+            |_| Ok(true),
+            |args| {
+                upload_args = Some(args.to_vec());
+                Ok(())
+            },
+        );
+        assert!(
+            result.is_ok(),
+            "existing release should accept asset upload"
+        );
+        assert!(upload_args.is_some(), "upload transport did not run");
+        let upload_args = upload_args.unwrap_or_else(Vec::new);
+        assert_eq!(upload_args[0..3], ["release", "upload", "v0.11.0"]);
+        assert!(upload_args.contains(&"--clobber".to_string()));
+        assert!(!upload_args.contains(&"create".to_string()));
+    }
 }

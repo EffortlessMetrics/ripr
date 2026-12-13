@@ -13,6 +13,7 @@ mod eval_sweep_report;
 mod first_hour;
 mod first_pr;
 mod fixtures;
+mod github_release_notes;
 mod impacted_evidence;
 mod index;
 mod issue_intake;
@@ -113,6 +114,7 @@ pub(crate) use fixtures::{
     json_string_values_for_key, next_pending_heading, normalize_golden_text, parse_reason,
     run_fixture, run_fixture_outputs, validate_bless_reason,
 };
+pub(crate) use github_release_notes::github_release_notes;
 pub(crate) use impacted_evidence::impacted_evidence;
 pub(crate) use index::{reports, reports_index};
 pub(crate) use issue_intake::issue_intake;

@@ -81,6 +81,11 @@ VERSION=0.11.0
 PACKET_ROOT="$(pwd)/target/ripr/release-transaction/${VERSION}"
 mkdir -p "$PACKET_ROOT"
 RELEASE_NOTES="$PACKET_ROOT/release-notes.md"
+NOTE_PACKET="$PACKET_ROOT/note-packet.json"
+RELEASE_NOTES_AUTHORITY="$PACKET_ROOT/release-notes-authority.json"
+ADMISSION_RECEIPT="$PACKET_ROOT/github-release-notes-admission.json"
+ADMITTED_RELEASE_NOTES="$PACKET_ROOT/admitted-release-notes.md"
+GITHUB_RELEASE_VERIFICATION_RECEIPT="$PACKET_ROOT/github-release-notes-verification.json"
 PUBLICATION_RECEIPT="$PACKET_ROOT/publication-receipt.json"
 POLICY_BEFORE="$PACKET_ROOT/policy-before.json"
 POLICY_EXCEPTION="$PACKET_ROOT/policy-temporary-exception.json"
@@ -99,7 +104,7 @@ wait_for_run_success() {
   run_id="$1"
   deadline=$(( $(date +%s) + RUN_WAIT_SECONDS ))
   while true; do
-    run_state="$(gh run view "$run_id" --repo EffortlessMetrics/ripr --json status,conclusion --jq '[.status, (.conclusion // "")] | @tsv')"
+    run_state="$(gh run view "$run_id" --repo github.com/EffortlessMetrics/ripr --json status,conclusion --jq '[.status, (.conclusion // "")] | @tsv')"
     status="${run_state%%$'\t'*}"
     conclusion="${run_state#*$'\t'}"
     if test "$status" = completed; then
@@ -119,7 +124,7 @@ bind_new_dispatch_run() {
   endpoint="$6"
   deadline=$(( $(date +%s) + 300 ))
   while test "$(date +%s)" -lt "$deadline"; do
-    gh api --paginate --slurp "$endpoint" | jq '[.[] | .workflow_runs[]]' > "$after_file"
+    gh api --hostname github.com --paginate --slurp "$endpoint" | jq '[.[] | .workflow_runs[]]' > "$after_file"
     jq -n --slurpfile before "$before_file" --slurpfile after "$after_file" \
       --arg sha "$sha" --arg ref "$ref" --arg since "$since" '
     ($before[0] | map(.id)) as $old_ids |
@@ -550,6 +555,75 @@ git -C "$SOURCE_ROOT" rev-parse "$SOURCE_RELEASE_HEAD"
 Publish one channel at a time and receipt it before the next. These templates
 require #1470; they are not permission to publish from this documentation PR.
 
+Before any GitHub Release mutation, retain the exact immutable #1469 note
+packet as `NOTE_PACKET` and its accepted machine-readable authority projection
+as `RELEASE_NOTES_AUTHORITY`. The projection must carry `authority_issue:
+1469`, the exact version/tag/target/candidate SHA/candidate tree, the packet
+and release-notes SHA-256 digests, the intended prerelease bit, the #1466 and
+#1805 acceptance identities, and substantive shipped-product, compatibility,
+and non-claims rows. It must already be accepted as the machine-readable
+projection of the retained packet. If that accepted projection does not exist,
+stop; do not manufacture editorial acceptance in the runbook. Admission checks
+consistency among the projection, packet bytes, notes bytes and Git candidate;
+it does not prove correct extraction or editorial acceptance. The projection
+is exactly one UTF-8 JSON object with no additional fields. Its `version` is
+the exact release placement named by `tag` (`0.11.0` for stable or
+`0.11.0-rc.N` for a release candidate), not an independently inferred product
+version:
+
+```json
+{
+  "schema": "ripr.github_release_notes_authority.v1",
+  "authority_issue": 1469,
+  "version": "0.11.0",
+  "tag": "v0.11.0",
+  "target_commitish": "<40 lowercase hex candidate SHA>",
+  "candidate_sha": "<the same 40 lowercase hex candidate SHA>",
+  "candidate_tree": "<40 lowercase hex candidate tree>",
+  "packet_sha256": "<64 lowercase hex SHA-256 of note-packet.json>",
+  "notes_sha256": "<64 lowercase hex SHA-256 of release-notes.md>",
+  "prerelease": false,
+  "copy_acceptance_issues": [1466, 1805],
+  "shipped_product": ["<accepted shipped-product packet rows>"],
+  "compatibility": ["<accepted compatibility packet rows>"],
+  "non_claims": ["<accepted non-claims packet rows>"]
+}
+```
+
+The source-owned admission step verifies the retained packet bytes and digest,
+resolves the candidate SHA/tree in the exact source checkout, requires the
+notes to carry a Markdown heading naming the authorized version or tag,
+rejects absent, empty/whitespace-only, unresolved-placeholder,
+wrong-version/ref, stale, or candidate-mismatched notes, and copies the
+accepted bytes once to `ADMITTED_RELEASE_NOTES`. The source-owned create step
+revalidates that copy's digest, semantics, and release identity immediately
+before invoking the existing `gh release create` transport with
+`--notes-file -`, passing the exact validated bytes on standard input so a
+post-validation path replacement cannot substitute them. The create step
+requires the already pushed tag with `--verify-tag` and passes the authorized
+candidate SHA as `--target` for Release metadata consistency. Because `--target`
+does not retarget an existing tag, that metadata is not the target-identity
+proof; the verifier independently compares the post-publication tag-object
+readback with the authorized candidate. Release creation is not the tagging
+authority. Admission is machine validation, not a replacement for editorial
+review.
+
+```bash
+set -euo pipefail
+# [LOCAL-MUTATING] repo=source exact release checkout + packet; admit exact GitHub Release notes before remote mutation
+assert_live_pin_guard
+test -s "$NOTE_PACKET"
+test -s "$RELEASE_NOTES_AUTHORITY"
+test -s "$RELEASE_NOTES"
+(cd "$SOURCE_ROOT" && cargo xtask github-release-notes admit \
+  --authority "$RELEASE_NOTES_AUTHORITY" \
+  --packet "$NOTE_PACKET" \
+  --notes-file "$RELEASE_NOTES" \
+  --receipt "$ADMISSION_RECEIPT" \
+  --admitted-notes "$ADMITTED_RELEASE_NOTES")
+jq -e --arg tag "v${VERSION}" --arg head "$SOURCE_RELEASE_HEAD" '.schema == "ripr.github_release_notes_admission.v1" and .status == "admitted" and .tag == $tag and .target_commitish == $head and (.violations | length) == 0' "$ADMISSION_RECEIPT" >/dev/null
+```
+
 ```bash
 set -euo pipefail
 # [EXTERNAL-PUBLISHING] repo=source; explicit #1470 crate/tag authorization only
@@ -561,7 +635,7 @@ git -C "$SOURCE_ROOT" push origin "$SOURCE_RELEASE_HEAD:refs/tags/v${VERSION}"
 ```bash
 set -euo pipefail
 # [LOCAL-MUTATING] repo=packet; capture the exact published tag target
-gh api "repos/EffortlessMetrics/ripr/git/ref/tags/v${VERSION}" --jq .object.sha > "$PACKET_ROOT/tag-object.sha"
+gh api --hostname github.com "repos/EffortlessMetrics/ripr/git/ref/tags/v${VERSION}" --jq .object.sha > "$PACKET_ROOT/tag-object.sha"
 test "$(tr -d '\r\n' < "$PACKET_ROOT/tag-object.sha")" = "$SOURCE_RELEASE_HEAD"
 ```
 
@@ -581,34 +655,69 @@ curl -fsSL -A "ripr-release-transaction/${VERSION} (+https://github.com/Effortle
 set -euo pipefail
 # [EXTERNAL-PUBLISHING] repo=source; explicit #1470 GitHub-release authorization only
 assert_live_pin_guard
-gh release create "v${VERSION}" --repo EffortlessMetrics/ripr --target "$SOURCE_RELEASE_HEAD" --title "ripr ${VERSION}" --notes-file "$RELEASE_NOTES"
+(cd "$SOURCE_ROOT" && cargo xtask github-release-notes create \
+  --admission "$ADMISSION_RECEIPT" \
+  --repo EffortlessMetrics/ripr)
 ```
 
 ```bash
 set -euo pipefail
-# [READ-ONLY] repo=source/public; receipt GitHub release before next channel
-gh release view "v${VERSION}" --repo EffortlessMetrics/ripr --json tagName,targetCommitish,isDraft,isPrerelease,assets,url
-gh release view "v${VERSION}" --repo EffortlessMetrics/ripr --json tagName,targetCommitish,isDraft,isPrerelease > "$PACKET_ROOT/github-release-receipt.json"
-jq -e --arg tag "v${VERSION}" --arg head "$SOURCE_RELEASE_HEAD" '.tagName == $tag and .targetCommitish == $head and .isDraft == false and .isPrerelease == false' "$PACKET_ROOT/github-release-receipt.json" >/dev/null
+# [READ-ONLY] repo=source/public; verify the public GitHub Release body and tag target before next channel
+if gh api --hostname github.com "repos/EffortlessMetrics/ripr/git/ref/tags/v${VERSION}" --jq .object.sha > "$PACKET_ROOT/github-tag-object-after-release.sha" 2> "$PACKET_ROOT/github-tag-object-readback.stderr"; then
+  rm -f "$PACKET_ROOT/github-tag-object-readback.status"
+else
+  tag_readback_status="$?"
+  printf '%s\n' "$tag_readback_status" > "$PACKET_ROOT/github-tag-object-readback.status"
+  rm -f "$PACKET_ROOT/github-tag-object-after-release.sha"
+fi
+if gh release view "v${VERSION}" --repo github.com/EffortlessMetrics/ripr --json tagName,targetCommitish,isDraft,isPrerelease,body > "$PACKET_ROOT/github-release-receipt.json" 2> "$PACKET_ROOT/github-release-readback.stderr"; then
+  rm -f "$PACKET_ROOT/github-release-readback.status"
+else
+  readback_status="$?"
+  printf '%s\n' "$readback_status" > "$PACKET_ROOT/github-release-readback.status"
+  rm -f "$PACKET_ROOT/github-release-receipt.json"
+fi
+(cd "$SOURCE_ROOT" && cargo xtask github-release-notes verify \
+  --admission "$ADMISSION_RECEIPT" \
+  --release-json "$PACKET_ROOT/github-release-receipt.json" \
+  --tag-object "$PACKET_ROOT/github-tag-object-after-release.sha" \
+  --receipt "$GITHUB_RELEASE_VERIFICATION_RECEIPT")
+jq -e --arg head "$SOURCE_RELEASE_HEAD" '.schema == "ripr.github_release_notes_verification.v1" and .status == "verified" and .byte_exact_body_match == true and .public_tag_object_target == $head and (.violations | length) == 0' "$GITHUB_RELEASE_VERIFICATION_RECEIPT" >/dev/null
 ```
+
+A failed, missing, or malformed body or tag-object readback is a
+post-publication verification failure and publication hold even when the tag or
+assets exist. A readback transport failure retains its exit status and stderr,
+then the verifier records the missing public proof in its own failure receipt.
+Stop later channels, retain the receipts and the public state, and obtain a
+corrective-release decision through #1470. Do not automatically edit the public
+Release body, retarget the tag, retry an irreversible mutation, or manufacture a
+rollback.
+
+The tag push can also start the push-triggered server build/attestation
+workflow before the GitHub Release exists. Its upload job is dispatch-only so
+that path cannot create or upload to a missing Release. The workflow proves
+only Release existence; the authorized ordering control is this runbook's
+explicit dispatch below after byte-exact public body verification. That
+automatic run is not the server-artifact receipt.
 
 ```bash
 set -euo pipefail
 # [EXTERNAL-PUBLISHING] repo=source; explicit #1470 server-artifact authorization only
 DISPATCHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 RELEASE_REF="v${VERSION}"
-test "$(gh api "repos/EffortlessMetrics/ripr/git/ref/tags/${RELEASE_REF}" --jq .object.sha)" = "$SOURCE_RELEASE_HEAD"
-gh api --paginate --slurp "repos/EffortlessMetrics/ripr/actions/workflows/release-server-binaries.yml/runs?per_page=100&event=workflow_dispatch" | jq '[.[] | .workflow_runs[]]' > "$PACKET_ROOT/server-runs-before.json"
-gh workflow run release-server-binaries.yml --repo EffortlessMetrics/ripr --ref "$RELEASE_REF" -f version="$VERSION"
+test "$(gh api --hostname github.com "repos/EffortlessMetrics/ripr/git/ref/tags/${RELEASE_REF}" --jq .object.sha)" = "$SOURCE_RELEASE_HEAD"
+gh api --hostname github.com --paginate --slurp "repos/EffortlessMetrics/ripr/actions/workflows/release-server-binaries.yml/runs?per_page=100&event=workflow_dispatch" | jq '[.[] | .workflow_runs[]]' > "$PACKET_ROOT/server-runs-before.json"
+gh workflow run release-server-binaries.yml --repo github.com/EffortlessMetrics/ripr --ref "$RELEASE_REF" -f version="$VERSION"
 ```
 
 ```bash
 set -euo pipefail
 # [LOCAL-MUTATING] repo=packet; paginate and bind the dispatched server run
-gh api --paginate --slurp "repos/EffortlessMetrics/ripr/actions/workflows/release-server-binaries.yml/runs?per_page=100&event=workflow_dispatch" | jq '[.[] | .workflow_runs[]]' > "$PACKET_ROOT/server-runs-after.json"
+gh api --hostname github.com --paginate --slurp "repos/EffortlessMetrics/ripr/actions/workflows/release-server-binaries.yml/runs?per_page=100&event=workflow_dispatch" | jq '[.[] | .workflow_runs[]]' > "$PACKET_ROOT/server-runs-after.json"
 SERVER_RUN_ID="$(bind_new_dispatch_run "$PACKET_ROOT/server-runs-before.json" "$PACKET_ROOT/server-runs-after.json" "$SOURCE_RELEASE_HEAD" "$RELEASE_REF" "$DISPATCHED_AT" "repos/EffortlessMetrics/ripr/actions/workflows/release-server-binaries.yml/runs?per_page=100&event=workflow_dispatch")"
 wait_for_run_success "$SERVER_RUN_ID"
-gh run view "$SERVER_RUN_ID" --repo EffortlessMetrics/ripr --json databaseId,headSha,status,conclusion,url > "$PACKET_ROOT/server-run-receipt.json"
+gh run view "$SERVER_RUN_ID" --repo github.com/EffortlessMetrics/ripr --json databaseId,headSha,status,conclusion,url > "$PACKET_ROOT/server-run-receipt.json"
 jq -e --arg sha "$SOURCE_RELEASE_HEAD" '.headSha == $sha and .status == "completed" and .conclusion == "success"' "$PACKET_ROOT/server-run-receipt.json" >/dev/null
 ```
 
@@ -616,17 +725,17 @@ jq -e --arg sha "$SOURCE_RELEASE_HEAD" '.headSha == $sha and .status == "complet
 set -euo pipefail
 # [EXTERNAL-PUBLISHING] repo=source; explicit #1470 VS Marketplace authorization only
 DISPATCHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-gh api --paginate --slurp "repos/EffortlessMetrics/ripr/actions/workflows/publish-extension.yml/runs?per_page=100&event=workflow_dispatch" | jq '[.[] | .workflow_runs[]]' > "$PACKET_ROOT/extension-runs-before.json"
-gh workflow run publish-extension.yml --repo EffortlessMetrics/ripr --ref "$RELEASE_REF" -f version="$VERSION" -f publish_vs_marketplace=true -f publish_open_vsx=false
+gh api --hostname github.com --paginate --slurp "repos/EffortlessMetrics/ripr/actions/workflows/publish-extension.yml/runs?per_page=100&event=workflow_dispatch" | jq '[.[] | .workflow_runs[]]' > "$PACKET_ROOT/extension-runs-before.json"
+gh workflow run publish-extension.yml --repo github.com/EffortlessMetrics/ripr --ref "$RELEASE_REF" -f version="$VERSION" -f publish_vs_marketplace=true -f publish_open_vsx=false
 ```
 
 ```bash
 set -euo pipefail
 # [LOCAL-MUTATING] repo=packet; paginate and bind the dispatched VS Marketplace run
-gh api --paginate --slurp "repos/EffortlessMetrics/ripr/actions/workflows/publish-extension.yml/runs?per_page=100&event=workflow_dispatch" | jq '[.[] | .workflow_runs[]]' > "$PACKET_ROOT/extension-runs-after.json"
+gh api --hostname github.com --paginate --slurp "repos/EffortlessMetrics/ripr/actions/workflows/publish-extension.yml/runs?per_page=100&event=workflow_dispatch" | jq '[.[] | .workflow_runs[]]' > "$PACKET_ROOT/extension-runs-after.json"
 EXTENSION_RUN_ID="$(bind_new_dispatch_run "$PACKET_ROOT/extension-runs-before.json" "$PACKET_ROOT/extension-runs-after.json" "$SOURCE_RELEASE_HEAD" "$RELEASE_REF" "$DISPATCHED_AT" "repos/EffortlessMetrics/ripr/actions/workflows/publish-extension.yml/runs?per_page=100&event=workflow_dispatch")"
 wait_for_run_success "$EXTENSION_RUN_ID"
-gh run view "$EXTENSION_RUN_ID" --repo EffortlessMetrics/ripr --json databaseId,headSha,status,conclusion,url > "$PACKET_ROOT/vs-marketplace-run-receipt.json"
+gh run view "$EXTENSION_RUN_ID" --repo github.com/EffortlessMetrics/ripr --json databaseId,headSha,status,conclusion,url > "$PACKET_ROOT/vs-marketplace-run-receipt.json"
 jq -e --arg sha "$SOURCE_RELEASE_HEAD" '.headSha == $sha and .status == "completed" and .conclusion == "success"' "$PACKET_ROOT/vs-marketplace-run-receipt.json" >/dev/null
 ```
 
@@ -634,17 +743,17 @@ jq -e --arg sha "$SOURCE_RELEASE_HEAD" '.headSha == $sha and .status == "complet
 set -euo pipefail
 # [EXTERNAL-PUBLISHING] repo=source; explicit #1470 Open VSX authorization only
 DISPATCHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-gh api --paginate --slurp "repos/EffortlessMetrics/ripr/actions/workflows/publish-extension.yml/runs?per_page=100&event=workflow_dispatch" | jq '[.[] | .workflow_runs[]]' > "$PACKET_ROOT/extension-runs-open-vsx-before.json"
-gh workflow run publish-extension.yml --repo EffortlessMetrics/ripr --ref "$RELEASE_REF" -f version="$VERSION" -f publish_vs_marketplace=false -f publish_open_vsx=true
+gh api --hostname github.com --paginate --slurp "repos/EffortlessMetrics/ripr/actions/workflows/publish-extension.yml/runs?per_page=100&event=workflow_dispatch" | jq '[.[] | .workflow_runs[]]' > "$PACKET_ROOT/extension-runs-open-vsx-before.json"
+gh workflow run publish-extension.yml --repo github.com/EffortlessMetrics/ripr --ref "$RELEASE_REF" -f version="$VERSION" -f publish_vs_marketplace=false -f publish_open_vsx=true
 ```
 
 ```bash
 set -euo pipefail
 # [LOCAL-MUTATING] repo=packet; paginate and bind the dispatched Open VSX run
-gh api --paginate --slurp "repos/EffortlessMetrics/ripr/actions/workflows/publish-extension.yml/runs?per_page=100&event=workflow_dispatch" | jq '[.[] | .workflow_runs[]]' > "$PACKET_ROOT/extension-runs-open-vsx-after.json"
+gh api --hostname github.com --paginate --slurp "repos/EffortlessMetrics/ripr/actions/workflows/publish-extension.yml/runs?per_page=100&event=workflow_dispatch" | jq '[.[] | .workflow_runs[]]' > "$PACKET_ROOT/extension-runs-open-vsx-after.json"
 OPENVSX_RUN_ID="$(bind_new_dispatch_run "$PACKET_ROOT/extension-runs-open-vsx-before.json" "$PACKET_ROOT/extension-runs-open-vsx-after.json" "$SOURCE_RELEASE_HEAD" "$RELEASE_REF" "$DISPATCHED_AT" "repos/EffortlessMetrics/ripr/actions/workflows/publish-extension.yml/runs?per_page=100&event=workflow_dispatch")"
 wait_for_run_success "$OPENVSX_RUN_ID"
-gh run view "$OPENVSX_RUN_ID" --repo EffortlessMetrics/ripr --json databaseId,headSha,status,conclusion,url > "$PACKET_ROOT/open-vsx-run-receipt.json"
+gh run view "$OPENVSX_RUN_ID" --repo github.com/EffortlessMetrics/ripr --json databaseId,headSha,status,conclusion,url > "$PACKET_ROOT/open-vsx-run-receipt.json"
 jq -e --arg sha "$SOURCE_RELEASE_HEAD" '.headSha == $sha and .status == "completed" and .conclusion == "success"' "$PACKET_ROOT/open-vsx-run-receipt.json" >/dev/null
 ```
 
