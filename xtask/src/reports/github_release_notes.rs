@@ -651,20 +651,28 @@ fn contains_word(lower: &str, word: &str) -> bool {
 
 fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool {
     let mut fence = None;
+    let mut in_html_comment = false;
     let mut paragraph = String::new();
-    for line in text.lines() {
-        let spaces = line
+    for raw_line in text.lines() {
+        let raw_spaces = raw_line
             .chars()
             .take_while(|character| *character == ' ')
             .count();
-        let trimmed = line.get(spaces..).unwrap_or_default();
+        let raw_trimmed = raw_line.get(raw_spaces..).unwrap_or_default();
         if let Some((fence_character, fence_len)) = fence {
-            if spaces <= 3 && is_closing_fence(trimmed, fence_character, fence_len) {
+            if raw_spaces <= 3 && is_closing_fence(raw_trimmed, fence_character, fence_len) {
                 fence = None;
             }
             paragraph.clear();
             continue;
         }
+
+        let line = strip_html_comments(raw_line, &mut in_html_comment);
+        let spaces = line
+            .chars()
+            .take_while(|character| *character == ' ')
+            .count();
+        let trimmed = line.get(spaces..).unwrap_or_default();
         if spaces <= 3
             && let Some((fence_character, fence_len)) = opening_fence(trimmed)
         {
@@ -696,6 +704,28 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
         paragraph.push_str(line.trim());
     }
     false
+}
+
+fn strip_html_comments(line: &str, in_comment: &mut bool) -> String {
+    let mut visible = String::new();
+    let mut rest = line;
+    loop {
+        if *in_comment {
+            let Some(end) = rest.find("-->") else {
+                return visible;
+            };
+            *in_comment = false;
+            rest = rest.get(end + 3..).unwrap_or_default();
+        } else {
+            let Some(start) = rest.find("<!--") else {
+                visible.push_str(rest);
+                return visible;
+            };
+            visible.push_str(rest.get(..start).unwrap_or_default());
+            *in_comment = true;
+            rest = rest.get(start + 4..).unwrap_or_default();
+        }
+    }
 }
 
 fn atx_heading_text(trimmed: &str, spaces: usize) -> Option<&str> {
@@ -2197,6 +2227,8 @@ mod tests {
             "ripr v0.11.0\n============\n\nBody.\n",
             "ripr\nv0.11.0\n------------\n\nBody.\n",
             "# **ripr v0.11.0**\n\nBody.\n",
+            "<!--\n```text\nhidden fence example without a closing fence\n-->\n# ripr v0.11.0\n\nBody.\n",
+            "# ripr v0.11.0 <!-- editorial note -->\n\nBody.\n",
         ] {
             assert!(
                 markdown_heading_binds_version(accepted, VERSION, TAG),
@@ -2208,6 +2240,7 @@ mod tests {
             "~~~markdown\n# v0.11.0\n~~~\n# v0.10.0\n",
             "    # v0.11.0\n# v0.10.0\n",
             "- v0.11.0\n---\n",
+            "<!-- # v0.11.0 -->\n# ripr v0.10.0\n",
         ] {
             assert!(
                 !markdown_heading_binds_version(rejected, VERSION, TAG),
