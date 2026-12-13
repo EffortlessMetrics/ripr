@@ -632,7 +632,7 @@ git -C "$SOURCE_ROOT" push origin "$SOURCE_RELEASE_HEAD:refs/tags/v${VERSION}"
 ```bash
 set -euo pipefail
 # [LOCAL-MUTATING] repo=packet; capture the exact published tag target
-gh api "repos/EffortlessMetrics/ripr/git/ref/tags/v${VERSION}" --jq .object.sha > "$PACKET_ROOT/tag-object.sha"
+gh api --hostname github.com "repos/EffortlessMetrics/ripr/git/ref/tags/v${VERSION}" --jq .object.sha > "$PACKET_ROOT/tag-object.sha"
 test "$(tr -d '\r\n' < "$PACKET_ROOT/tag-object.sha")" = "$SOURCE_RELEASE_HEAD"
 ```
 
@@ -660,9 +660,13 @@ assert_live_pin_guard
 ```bash
 set -euo pipefail
 # [READ-ONLY] repo=source/public; verify the public GitHub Release body before next channel
-gh release view "v${VERSION}" --repo EffortlessMetrics/ripr --json tagName,targetCommitish,isDraft,isPrerelease,assets,url,body
-gh release view "v${VERSION}" --repo EffortlessMetrics/ripr --json tagName,targetCommitish,isDraft,isPrerelease,body > "$PACKET_ROOT/github-release-receipt.json"
-jq -e --arg tag "v${VERSION}" --arg head "$SOURCE_RELEASE_HEAD" '.tagName == $tag and .targetCommitish == $head and .isDraft == false' "$PACKET_ROOT/github-release-receipt.json" >/dev/null
+if gh release view "v${VERSION}" --repo github.com/EffortlessMetrics/ripr --json tagName,targetCommitish,isDraft,isPrerelease,body > "$PACKET_ROOT/github-release-receipt.json" 2> "$PACKET_ROOT/github-release-readback.stderr"; then
+  rm -f "$PACKET_ROOT/github-release-readback.status"
+else
+  readback_status="$?"
+  printf '%s\n' "$readback_status" > "$PACKET_ROOT/github-release-readback.status"
+  rm -f "$PACKET_ROOT/github-release-receipt.json"
+fi
 (cd "$SOURCE_ROOT" && cargo xtask github-release-notes verify \
   --admission "$ADMISSION_RECEIPT" \
   --release-json "$PACKET_ROOT/github-release-receipt.json" \
@@ -670,11 +674,13 @@ jq -e --arg tag "v${VERSION}" --arg head "$SOURCE_RELEASE_HEAD" '.tagName == $ta
 jq -e '.schema == "ripr.github_release_notes_verification.v1" and .status == "verified" and .byte_exact_body_match == true and (.violations | length) == 0' "$GITHUB_RELEASE_VERIFICATION_RECEIPT" >/dev/null
 ```
 
-A failed body readback is a post-publication verification failure and publication
-hold even when the tag or assets exist. Stop later channels, retain both
-receipts and the public state, and obtain a corrective-release decision through
-#1470. Do not automatically edit the public Release body, retarget the tag,
-retry an irreversible mutation, or manufacture a rollback.
+A failed, missing, or malformed body readback is a post-publication verification
+failure and publication hold even when the tag or assets exist. A readback
+transport failure retains its exit status and stderr, then the verifier records
+the missing public proof in its own failure receipt. Stop later channels, retain
+both receipts and the public state, and obtain a corrective-release decision
+through #1470. Do not automatically edit the public Release body, retarget the
+tag, retry an irreversible mutation, or manufacture a rollback.
 
 The tag push can also start the push-triggered server build/attestation
 workflow before the GitHub Release exists. Its upload job is dispatch-only so
@@ -688,7 +694,7 @@ set -euo pipefail
 # [EXTERNAL-PUBLISHING] repo=source; explicit #1470 server-artifact authorization only
 DISPATCHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 RELEASE_REF="v${VERSION}"
-test "$(gh api "repos/EffortlessMetrics/ripr/git/ref/tags/${RELEASE_REF}" --jq .object.sha)" = "$SOURCE_RELEASE_HEAD"
+test "$(gh api --hostname github.com "repos/EffortlessMetrics/ripr/git/ref/tags/${RELEASE_REF}" --jq .object.sha)" = "$SOURCE_RELEASE_HEAD"
 gh api --paginate --slurp "repos/EffortlessMetrics/ripr/actions/workflows/release-server-binaries.yml/runs?per_page=100&event=workflow_dispatch" | jq '[.[] | .workflow_runs[]]' > "$PACKET_ROOT/server-runs-before.json"
 gh workflow run release-server-binaries.yml --repo EffortlessMetrics/ripr --ref "$RELEASE_REF" -f version="$VERSION"
 ```

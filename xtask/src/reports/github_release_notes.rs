@@ -10,6 +10,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
@@ -25,6 +26,7 @@ const VERIFICATION_SCHEMA: &str = "ripr.github_release_notes_verification.v1";
 const PACKET_AUTHORITY_ISSUE: u64 = 1469;
 const REQUIRED_COPY_ACCEPTANCE_ISSUES: [u64; 2] = [1466, 1805];
 const RELEASE_REPOSITORY: &str = "EffortlessMetrics/ripr";
+const GITHUB_HOST: &str = "github.com";
 
 const USAGE: &str = "usage: cargo xtask github-release-notes <admit|create|verify> ...\n  admit --authority <authority.json> --packet <note-packet.json> --notes-file <release-notes.md> --receipt <admission.json> --admitted-notes <admitted-release-notes.md>\n  create --admission <admission.json> --repo <owner/repo>\n  verify --admission <admission.json> --release-json <github-release.json> --receipt <verification.json>";
 
@@ -121,9 +123,6 @@ fn create_github_release_notes(args: &[String]) -> Result<(), String> {
     let fields = parse_fields(args, &["--admission", "--repo"], USAGE)?;
     let admission = PathBuf::from(required_field(&fields, "--admission", USAGE)?);
     let repository = required_field(&fields, "--repo", USAGE)?;
-    if repository.chars().any(char::is_control) {
-        return Err("GitHub repository contains a control character".to_string());
-    }
     let readback = read_admission_receipt(&admission);
     create_github_release_with_runner(&readback, &repository, remote_tag_target, |args, notes| {
         run_owned_with_stdin("gh", args, notes)
@@ -186,7 +185,7 @@ fn create_github_release_with_runner(
         "create".to_string(),
         tag.to_string(),
         "--repo".to_string(),
-        repository.to_string(),
+        format!("{GITHUB_HOST}/{repository}"),
         "--verify-tag".to_string(),
         "--target".to_string(),
         target.to_string(),
@@ -208,6 +207,8 @@ fn create_github_release_with_runner(
 fn remote_tag_target(repository: &str, tag: &str) -> Result<String, String> {
     let args = vec![
         "api".to_string(),
+        "--hostname".to_string(),
+        GITHUB_HOST.to_string(),
         format!("repos/{repository}/git/ref/tags/{tag}"),
         "--jq".to_string(),
         ".object.sha".to_string(),
@@ -334,10 +335,29 @@ fn validate_distinct_output_paths(inputs: &[&Path], outputs: &[&Path]) -> Result
 }
 
 fn path_key(path: &Path) -> PathBuf {
-    std::path::absolute(path)
-        .unwrap_or_else(|_| path.to_path_buf())
-        .components()
-        .collect()
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    if let Ok(canonical) = fs::canonicalize(&absolute) {
+        return canonical;
+    }
+
+    let mut missing = Vec::new();
+    let mut cursor = absolute.clone();
+    loop {
+        if let Ok(canonical) = fs::canonicalize(&cursor) {
+            let mut resolved = canonical;
+            for component in missing.iter().rev() {
+                resolved.push(component);
+            }
+            return resolved;
+        }
+        let Some(component) = cursor.file_name().map(|name| name.to_os_string()) else {
+            return absolute;
+        };
+        missing.push(component);
+        if !cursor.pop() {
+            return absolute;
+        }
+    }
 }
 
 fn evaluate_admission(
@@ -642,7 +662,7 @@ fn contains_placeholder(text: &str) -> bool {
 
 fn contains_word(lower: &str, word: &str) -> bool {
     lower.match_indices(word).any(|(index, _)| {
-        let before = lower.as_bytes().get(index.wrapping_sub(1));
+        let before = index.checked_sub(1).and_then(|i| lower.as_bytes().get(i));
         let after = lower.as_bytes().get(index + word.len());
         let boundary = |byte: Option<&u8>| {
             byte.is_none_or(|byte| !byte.is_ascii_alphanumeric() && *byte != b'_')
@@ -753,13 +773,13 @@ fn write_admission_outputs(
     admitted_notes_path: &Path,
 ) -> Result<(), String> {
     let receipt = admission_receipt(evaluation);
-    for path in [admitted_notes_path, receipt_path] {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|error| format!("create {}: {error}", parent.display()))?;
-        }
-    }
     if evaluation.violations.is_empty() {
+        for path in [admitted_notes_path, receipt_path] {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|error| format!("create {}: {error}", parent.display()))?;
+            }
+        }
         let notes = evaluation
             .notes_text
             .as_ref()
@@ -777,7 +797,6 @@ fn write_admission_outputs(
         ])?;
     } else {
         let receipt_text = pretty_json(&receipt)?;
-        ensure_output_compatible(receipt_path, receipt_text.as_bytes(), "admission receipt")?;
         write_bytes_if_compatible(receipt_path, receipt_text.as_bytes(), "admission receipt")?;
     }
     Ok(())
@@ -1212,7 +1231,23 @@ fn write_bytes_if_compatible(path: &Path, bytes: &[u8], label: &str) -> Result<(
         fs::create_dir_all(parent)
             .map_err(|error| format!("create {}: {error}", parent.display()))?;
     }
-    fs::write(path, bytes).map_err(|error| format!("write {}: {error}", path.display()))
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
+        Ok(mut file) => {
+            if let Err(error) = file.write_all(bytes) {
+                let _ = fs::remove_file(path);
+                return Err(format!("write {}: {error}", path.display()));
+            }
+            Ok(())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            ensure_output_compatible(path, bytes, label)
+        }
+        Err(error) => Err(format!("write {}: {error}", path.display())),
+    }
 }
 
 #[cfg(test)]
@@ -1666,8 +1701,16 @@ mod tests {
         assert!(transport_args.is_some(), "mock transport did not run");
         let transport_args = transport_args.unwrap_or_else(Vec::new);
         assert_eq!(transport_args[0..3], ["release", "create", TAG]);
-        assert!(transport_args.contains(&"--repo".to_string()));
-        assert!(transport_args.contains(&RELEASE_REPOSITORY.to_string()));
+        let repo_flag = transport_args
+            .iter()
+            .position(|argument| argument == "--repo");
+        assert!(repo_flag.is_some(), "missing repo argument");
+        let repo_flag = repo_flag.unwrap_or(0);
+        let expected_repo = format!("github.com/{RELEASE_REPOSITORY}");
+        assert_eq!(
+            transport_args.get(repo_flag + 1).map(String::as_str),
+            Some(expected_repo.as_str())
+        );
         assert!(transport_args.contains(&"--verify-tag".to_string()));
         assert!(transport_args.contains(&"--target".to_string()));
         assert!(transport_args.contains(&CANDIDATE.to_string()));
@@ -2087,6 +2130,85 @@ mod tests {
         assert!(
             validate_distinct_output_paths(&[&input], &[&receipt, &receipt]).is_err(),
             "duplicate outputs"
+        );
+
+        #[cfg(unix)]
+        {
+            let real_directory = root.join("real");
+            assert!(
+                fs::create_dir_all(&real_directory).is_ok(),
+                "create symlink target directory"
+            );
+            let alias_directory = root.join("alias");
+            assert!(
+                std::os::unix::fs::symlink(&real_directory, &alias_directory).is_ok(),
+                "create directory symlink"
+            );
+            let direct_output = real_directory.join("same-output.json");
+            let aliased_output = alias_directory.join("same-output.json");
+            assert!(
+                validate_distinct_output_paths(&[&input], &[&direct_output, &aliased_output])
+                    .is_err(),
+                "symlinked output destinations must collide"
+            );
+        }
+    }
+
+    #[test]
+    fn rejected_admission_retains_receipt_when_copy_parent_is_not_a_directory() {
+        let whitespace = " \n\t".to_string();
+        let authority = authority_json(&sha256_bytes(whitespace.as_bytes()));
+        let (authority_path, packet_path, notes_path, _unused_receipt, unused_admitted) =
+            admission_fixture(
+                "notes-admission-rejected-blocked-copy-parent",
+                whitespace.as_bytes(),
+                &authority,
+            );
+        let evaluation = evaluate_admission(
+            &authority_path,
+            &packet_path,
+            &notes_path,
+            normalize_path(&unused_admitted),
+            &mut resolver_ok,
+        );
+        assert!(!evaluation.violations.is_empty());
+
+        let output_root = crate::tests::temp_dir("notes-admission-rejected-blocked-copy-output");
+        let blocking_parent = output_root.join("not-a-directory");
+        write_test_file(&blocking_parent, b"regular file");
+        let admitted_path = blocking_parent.join("admitted.md");
+        let receipt_path = output_root.join("receipt.json");
+        assert!(
+            write_admission_outputs(&evaluation, &receipt_path, &admitted_path).is_ok(),
+            "rejected admission must retain its receipt without needing the copy parent"
+        );
+        assert!(receipt_path.exists(), "rejection receipt retained");
+        assert!(
+            !admitted_path.exists(),
+            "rejected admission must not create a publishable copy"
+        );
+    }
+
+    #[test]
+    fn receipt_writer_is_idempotent_and_refuses_replacement() {
+        let root = crate::tests::temp_dir("notes-receipt-writer-compatible-output");
+        let receipt = root.join("verification.json");
+        assert!(
+            write_bytes_if_compatible(&receipt, b"first", "verification receipt").is_ok(),
+            "initial receipt write"
+        );
+        assert!(
+            write_bytes_if_compatible(&receipt, b"first", "verification receipt").is_ok(),
+            "identical receipt rewrite is idempotent"
+        );
+        assert!(
+            write_bytes_if_compatible(&receipt, b"different", "verification receipt").is_err(),
+            "different receipt bytes must be refused"
+        );
+        assert_eq!(
+            fs::read(&receipt).unwrap_or_default(),
+            b"first",
+            "refused replacement must preserve the original bytes"
         );
     }
 
