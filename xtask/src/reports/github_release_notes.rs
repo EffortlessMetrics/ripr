@@ -652,6 +652,7 @@ fn contains_word(lower: &str, word: &str) -> bool {
 fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool {
     let mut fence = None;
     let mut in_html_comment = false;
+    let mut in_table = false;
     let mut paragraph = String::new();
     for raw_line in text.lines() {
         let raw_spaces = raw_line
@@ -673,10 +674,27 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
             .take_while(|character| *character == ' ')
             .count();
         let trimmed = line.get(spaces..).unwrap_or_default();
+        if in_table {
+            if trimmed.is_empty() {
+                in_table = false;
+                paragraph.clear();
+                continue;
+            }
+            if trimmed.contains('|') {
+                paragraph.clear();
+                continue;
+            }
+            in_table = false;
+        }
         if spaces <= 3
             && let Some((fence_character, fence_len)) = opening_fence(trimmed)
         {
             fence = Some((fence_character, fence_len));
+            paragraph.clear();
+            continue;
+        }
+        if spaces <= 3 && is_table_delimiter(trimmed) {
+            in_table = true;
             paragraph.clear();
             continue;
         }
@@ -829,6 +847,22 @@ fn is_setext_underline(trimmed: &str) -> bool {
             .unwrap_or_default()
             .trim()
             .is_empty()
+}
+
+fn is_table_delimiter(trimmed: &str) -> bool {
+    if !trimmed.contains('|') {
+        return false;
+    }
+    let cells = trimmed
+        .trim_matches('|')
+        .split('|')
+        .map(str::trim)
+        .collect::<Vec<_>>();
+    !cells.is_empty()
+        && cells.iter().all(|cell| {
+            let cell = cell.trim_start_matches(':').trim_end_matches(':');
+            cell.len() >= 3 && cell.bytes().all(|byte| byte == b'-')
+        })
 }
 
 fn starts_markdown_container(trimmed: &str) -> bool {
@@ -2240,6 +2274,7 @@ mod tests {
             "~~~markdown\n# v0.11.0\n~~~\n# v0.10.0\n",
             "    # v0.11.0\n# v0.10.0\n",
             "- v0.11.0\n---\n",
+            "# ripr v0.10.0\n\n| Version | Compatibility |\n| --- | --- |\n| v0.11.0 | supported |\n---\n",
             "<!-- # v0.11.0 -->\n# ripr v0.10.0\n",
         ] {
             assert!(
