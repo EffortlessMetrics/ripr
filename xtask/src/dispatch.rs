@@ -148,6 +148,7 @@ pub(crate) fn execute(command: XtaskCommand) -> Result<(), String> {
         XtaskCommand::ReleaseDistributionCatalog(args) => {
             super::reports::distribution_catalog::release_distribution_catalog(&args)
         }
+        XtaskCommand::GithubReleaseNotes(args) => super::reports::github_release_notes(&args),
         XtaskCommand::ReleaseUploadVsix(args) => {
             super::reports::release_vsix::release_upload_vsix(&args)
         }

@@ -48,6 +48,30 @@ not in the public release body.
       badge totals, coverage, runtime mutation outcomes, or test-adequacy
       claims.
 
+## GitHub Release admission and public readback
+
+- [ ] The exact immutable `#1469` note packet and its accepted machine-readable
+      authority projection are retained in the release packet before any
+      GitHub Release mutation. The projection names the exact version, tag,
+      target commit, candidate SHA/tree, packet digest, notes digest,
+      prerelease state, `#1466`/`#1805` acceptance, and substantive
+      shipped-product/compatibility/non-claims rows.
+- [ ] `cargo xtask github-release-notes admit` accepts the exact notes file
+      before `gh release create`. The body carries a Markdown heading naming
+      the authorized version or tag. Absent, empty/whitespace-only,
+      unresolved-placeholder, wrong-version/ref, stale-digest, or
+      candidate-mismatched input is a pre-publication stop, not a publish
+      retry.
+- [ ] `gh release create --notes-file` receives only the immutable admitted
+      copy named in the admission receipt, never a mutable working file that
+      could be replaced after review.
+- [ ] After publication, `cargo xtask github-release-notes verify` compares
+      GitHub's actual API `body`, `tagName`, `targetCommitish`, draft state,
+      and prerelease state against the admitted copy before later channels.
+      A missing, empty, truncated, or mismatched public body is a publication
+      hold requiring a corrective-release decision, not an automatic edit or
+      rollback.
+
 ## VS Marketplace and Open VSX
 
 - [ ] `editors/vscode/package.json` `displayName` is user-readable and
@@ -170,6 +194,13 @@ suggested user-facing replacement.
 The guard is **not** wired into `cargo xtask check-pr` yet; running the
 command is an advisory step during release prep. Promote it to a gate
 only after a release cycle confirms it stays low-noise.
+
+`cargo xtask github-release-notes admit` and `cargo xtask
+github-release-notes verify` are separate exact-release controller checks,
+not prose-quality or editorial-review replacements. Admission binds the
+accepted bytes to the retained `#1469` packet before mutation; verification
+compares the public GitHub API body byte-for-byte afterward. They complement
+this checklist and do not weaken the human copy review above.
 
 ## Origin
 

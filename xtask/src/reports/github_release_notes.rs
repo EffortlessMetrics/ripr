@@ -1,0 +1,1508 @@
+//! GitHub Release-notes admission and post-publication body verification.
+//!
+//! This command is a fail-closed controller boundary. It does not create,
+//! edit, delete, retarget, or retry a GitHub Release. Admission produces a
+//! byte-exact immutable copy and receipt before any remote mutation; the
+//! verifier compares the public GitHub readback with that authorized copy and
+//! records failure as a publication hold.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::reports::release_server::sha256_bytes;
+use crate::run::capture_process_output;
+
+const AUTHORITY_SCHEMA: &str = "ripr.github_release_notes_authority.v1";
+const ADMISSION_SCHEMA: &str = "ripr.github_release_notes_admission.v1";
+const VERIFICATION_SCHEMA: &str = "ripr.github_release_notes_verification.v1";
+const PACKET_AUTHORITY_ISSUE: u64 = 1469;
+const REQUIRED_COPY_ACCEPTANCE_ISSUES: [u64; 2] = [1466, 1805];
+
+const USAGE: &str = "usage: cargo xtask github-release-notes <admit|verify> ...\n  admit --authority <authority.json> --packet <note-packet.json> --notes-file <release-notes.md> --receipt <admission.json> --admitted-notes <admitted-release-notes.md>\n  verify --admission <admission.json> --release-json <github-release.json> --receipt <verification.json>";
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReleaseNotesAuthority {
+    schema: String,
+    authority_issue: u64,
+    version: String,
+    tag: String,
+    target_commitish: String,
+    candidate_sha: String,
+    candidate_tree: String,
+    packet_sha256: String,
+    notes_sha256: String,
+    prerelease: bool,
+    copy_acceptance_issues: Vec<u64>,
+    shipped_product: Vec<String>,
+    compatibility: Vec<String>,
+    non_claims: Vec<String>,
+}
+
+struct AdmissionEvaluation {
+    authority: Option<ReleaseNotesAuthority>,
+    notes_len: Option<u64>,
+    notes_sha256: Option<String>,
+    notes_text: Option<String>,
+    admitted_notes_path: String,
+    violations: Vec<String>,
+}
+
+pub(crate) fn github_release_notes(args: &[String]) -> Result<(), String> {
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    match args.first().map(String::as_str) {
+        Some("admit") => admit_github_release_notes(&args[1..]),
+        Some("verify") => verify_github_release_notes(&args[1..]),
+        _ => Err(USAGE.to_string()),
+    }
+}
+
+fn admit_github_release_notes(args: &[String]) -> Result<(), String> {
+    let fields = parse_fields(
+        args,
+        &[
+            "--authority",
+            "--packet",
+            "--notes-file",
+            "--receipt",
+            "--admitted-notes",
+        ],
+        USAGE,
+    )?;
+    let authority = PathBuf::from(required_field(&fields, "--authority", USAGE)?);
+    let packet = PathBuf::from(required_field(&fields, "--packet", USAGE)?);
+    let notes_file = PathBuf::from(required_field(&fields, "--notes-file", USAGE)?);
+    let receipt = PathBuf::from(required_field(&fields, "--receipt", USAGE)?);
+    let admitted_notes = PathBuf::from(required_field(&fields, "--admitted-notes", USAGE)?);
+    validate_output_path(&receipt, "admission receipt")?;
+    validate_output_path(&admitted_notes, "admitted release notes")?;
+
+    let mut resolver = |candidate_sha: &str| resolve_candidate_tree(candidate_sha);
+    let evaluation = evaluate_admission(
+        &authority,
+        &packet,
+        &notes_file,
+        crate::normalize_path(&admitted_notes),
+        &mut resolver,
+    );
+    write_admission_outputs(&evaluation, &receipt, &admitted_notes)?;
+    if evaluation.violations.is_empty() {
+        eprintln!(
+            "admitted GitHub release notes in {}; publication must use that immutable copy",
+            admitted_notes.display()
+        );
+        Ok(())
+    } else {
+        Err(format!(
+            "github-release-notes admission rejected; retained receipt {}: {}",
+            receipt.display(),
+            evaluation.violations.join("; ")
+        ))
+    }
+}
+
+fn verify_github_release_notes(args: &[String]) -> Result<(), String> {
+    let fields = parse_fields(args, &["--admission", "--release-json", "--receipt"], USAGE)?;
+    let admission = PathBuf::from(required_field(&fields, "--admission", USAGE)?);
+    let release_json = PathBuf::from(required_field(&fields, "--release-json", USAGE)?);
+    let receipt = PathBuf::from(required_field(&fields, "--receipt", USAGE)?);
+    validate_output_path(&receipt, "verification receipt")?;
+
+    let evaluation = evaluate_verification(&admission, &release_json);
+    write_json_receipt(&receipt, &verification_receipt(&evaluation))?;
+    if evaluation.violations.is_empty() {
+        eprintln!(
+            "verified GitHub release body byte-for-byte; retained receipt {}",
+            receipt.display()
+        );
+        Ok(())
+    } else {
+        Err(format!(
+            "github-release public verification failed; hold publication and retain receipt {}: {}",
+            receipt.display(),
+            evaluation.violations.join("; ")
+        ))
+    }
+}
+
+fn parse_fields(
+    args: &[String],
+    allowed: &[&str],
+    usage: &str,
+) -> Result<BTreeMap<String, String>, String> {
+    if args.is_empty() || args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        return Err(usage.to_string());
+    }
+    let mut fields = BTreeMap::new();
+    let mut index = 0;
+    while index < args.len() {
+        let flag = &args[index];
+        if !allowed.contains(&flag.as_str()) {
+            return Err(format!(
+                "unknown github-release-notes option `{flag}`\n{usage}"
+            ));
+        }
+        let value = args
+            .get(index + 1)
+            .ok_or_else(|| format!("missing value for `{flag}`"))?;
+        if value.is_empty() || value.starts_with("--") || value.chars().any(char::is_control) {
+            return Err(format!("invalid value for `{flag}`"));
+        }
+        if fields.insert(flag.clone(), value.clone()).is_some() {
+            return Err(format!("duplicate github-release-notes option `{flag}`"));
+        }
+        index += 2;
+    }
+    Ok(fields)
+}
+
+fn required_field(
+    fields: &BTreeMap<String, String>,
+    flag: &str,
+    usage: &str,
+) -> Result<String, String> {
+    fields
+        .get(flag)
+        .cloned()
+        .ok_or_else(|| format!("missing required option `{flag}`\n{usage}"))
+}
+
+fn validate_output_path(path: &Path, label: &str) -> Result<(), String> {
+    if path.as_os_str().is_empty()
+        || path
+            .components()
+            .any(|part| matches!(part, Component::ParentDir))
+    {
+        return Err(format!(
+            "{label} path is empty or contains parent traversal"
+        ));
+    }
+    Ok(())
+}
+
+fn evaluate_admission(
+    authority_path: &Path,
+    packet_path: &Path,
+    notes_path: &Path,
+    admitted_notes_path: String,
+    resolve_tree: &mut dyn FnMut(&str) -> Result<String, String>,
+) -> AdmissionEvaluation {
+    let mut violations = Vec::new();
+    let authority = match read_utf8_file(authority_path, "release-notes authority") {
+        Ok(text) => match serde_json::from_str::<ReleaseNotesAuthority>(&text) {
+            Ok(authority) => {
+                violations.extend(validate_authority(&authority, resolve_tree));
+                Some(authority)
+            }
+            Err(error) => {
+                violations.push(format!(
+                    "release-notes authority is malformed or schema-incomplete: {error}"
+                ));
+                None
+            }
+        },
+        Err(error) => {
+            violations.push(error);
+            None
+        }
+    };
+
+    let packet_digest = match fs::read(packet_path) {
+        Ok(bytes) => Some(sha256_bytes(&bytes)),
+        Err(error) => {
+            violations.push(format!(
+                "retained #1469 note packet is absent or unreadable before publication: {error}"
+            ));
+            None
+        }
+    };
+
+    if let (Some(authority), Some(packet_digest)) = (authority.as_ref(), packet_digest.as_ref())
+        && *packet_digest != authority.packet_sha256
+    {
+        violations.push(
+            "retained #1469 note packet bytes do not match the authorized packet digest"
+                .to_string(),
+        );
+    }
+
+    let notes = match fs::read(notes_path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) => {
+            violations.push(format!(
+                "release-notes file is absent or unreadable before publication: {error}"
+            ));
+            None
+        }
+    };
+    let mut notes_text = None;
+    let mut notes_len = None;
+    let mut notes_sha256 = None;
+    if let Some(bytes) = notes {
+        notes_len = Some(bytes.len() as u64);
+        notes_sha256 = Some(sha256_bytes(&bytes));
+        match String::from_utf8(bytes) {
+            Ok(text) => {
+                violations.extend(validate_notes_text(&text));
+                if let (Some(authority), Some(digest)) = (authority.as_ref(), notes_sha256.as_ref())
+                {
+                    if *digest != authority.notes_sha256 {
+                        violations.push(
+                            "release-notes bytes do not match the authorized #1469 notes digest"
+                                .to_string(),
+                        );
+                    }
+                    if !markdown_heading_binds_version(&text, &authority.version, &authority.tag) {
+                        violations.push(format!(
+                            "release notes must contain a Markdown heading naming `{}` or `{}`",
+                            authority.version, authority.tag
+                        ));
+                    }
+                }
+                notes_text = Some(text);
+            }
+            Err(_) => violations.push("release-notes file is not valid UTF-8".to_string()),
+        }
+    }
+
+    violations.sort();
+    violations.dedup();
+    AdmissionEvaluation {
+        authority,
+        notes_len,
+        notes_sha256,
+        notes_text,
+        admitted_notes_path,
+        violations,
+    }
+}
+
+fn validate_authority(
+    authority: &ReleaseNotesAuthority,
+    resolve_tree: &mut dyn FnMut(&str) -> Result<String, String>,
+) -> Vec<String> {
+    let mut violations = Vec::new();
+    if authority.schema != AUTHORITY_SCHEMA {
+        violations.push(format!(
+            "release-notes authority schema must be `{AUTHORITY_SCHEMA}`"
+        ));
+    }
+    if authority.authority_issue != PACKET_AUTHORITY_ISSUE {
+        violations.push(format!(
+            "release-notes authority must name immutable #{PACKET_AUTHORITY_ISSUE} note packet authority"
+        ));
+    }
+    if !valid_release_version(&authority.version) {
+        violations.push(format!(
+            "release-notes authority version `{}` is not a supported release version",
+            authority.version
+        ));
+    }
+    if authority.tag != format!("v{}", authority.version) {
+        violations.push(
+            "release-notes authority tag does not exactly match its authorized version".to_string(),
+        );
+    }
+    if valid_release_version(&authority.version)
+        && authority.prerelease != authority.version.contains("-rc.")
+    {
+        violations.push(
+            "release-notes authority prerelease bit does not match its authorized version"
+                .to_string(),
+        );
+    }
+    if authority.target_commitish != authority.candidate_sha {
+        violations
+            .push("release target identity differs from the authorized candidate SHA".to_string());
+    }
+    for (label, value) in [
+        ("target identity", authority.target_commitish.as_str()),
+        ("candidate SHA", authority.candidate_sha.as_str()),
+        ("candidate tree", authority.candidate_tree.as_str()),
+    ] {
+        if !valid_hex_digest(value, 40) {
+            violations.push(format!(
+                "{label} must be 40 lowercase hexadecimal characters"
+            ));
+        }
+    }
+    for (label, value) in [
+        ("#1469 packet digest", authority.packet_sha256.as_str()),
+        ("authorized notes digest", authority.notes_sha256.as_str()),
+    ] {
+        if !valid_hex_digest(value, 64) {
+            violations.push(format!(
+                "{label} must be 64 lowercase hexadecimal characters"
+            ));
+        }
+    }
+    for issue in REQUIRED_COPY_ACCEPTANCE_ISSUES {
+        if !authority.copy_acceptance_issues.contains(&issue) {
+            violations.push(format!(
+                "release-notes authority is missing required copy acceptance issue identity #{issue}"
+            ));
+        }
+    }
+    for (label, values) in [
+        ("shipped-product", &authority.shipped_product),
+        ("compatibility", &authority.compatibility),
+        ("non-claims", &authority.non_claims),
+    ] {
+        if !values.iter().any(|entry| non_whitespace_entry(entry)) {
+            violations.push(format!(
+                "release-notes authority lacks a non-empty {label} packet entry"
+            ));
+        }
+        if values.iter().any(|entry| contains_placeholder(entry)) {
+            violations.push(format!(
+                "release-notes authority {label} packet contains an unresolved placeholder"
+            ));
+        }
+    }
+    if valid_hex_digest(&authority.candidate_sha, 40) {
+        match resolve_tree(&authority.candidate_sha) {
+            Ok(tree) => {
+                if tree != authority.candidate_tree {
+                    violations.push(
+                        "authorized candidate tree does not match the resolved candidate SHA"
+                            .to_string(),
+                    );
+                }
+            }
+            Err(error) => violations.push(format!(
+                "cannot resolve authorized candidate SHA/tree before publication: {error}"
+            )),
+        }
+    }
+    violations
+}
+
+fn validate_notes_text(text: &str) -> Vec<String> {
+    let mut violations = Vec::new();
+    if text.trim().is_empty() {
+        violations.push("release notes are absent, empty, or whitespace-only".to_string());
+    }
+    if contains_placeholder(text) {
+        violations.push("release notes contain an unresolved placeholder".to_string());
+    }
+    violations
+}
+
+fn non_whitespace_entry(value: &str) -> bool {
+    value.chars().any(|character| !character.is_whitespace())
+}
+
+fn valid_release_version(value: &str) -> bool {
+    if value.ends_with('-') {
+        return false;
+    }
+    let (core, prerelease) = value.split_once('-').unwrap_or((value, ""));
+    let numeric = core
+        .split('.')
+        .map(|part| {
+            !part.is_empty()
+                && part.bytes().all(|byte| byte.is_ascii_digit())
+                && (part == "0" || !part.starts_with('0'))
+        })
+        .collect::<Vec<_>>();
+    if numeric != [true, true, true] {
+        return false;
+    }
+    if prerelease.is_empty() {
+        return true;
+    }
+    let Some(number) = prerelease.strip_prefix("rc.") else {
+        return false;
+    };
+    !number.is_empty()
+        && number.bytes().all(|byte| byte.is_ascii_digit())
+        && !number.starts_with('0')
+}
+
+fn valid_hex_digest(value: &str, len: usize) -> bool {
+    value.len() == len
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn contains_placeholder(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    for exact in [
+        "<version>",
+        "{version}",
+        "{{version}}",
+        "${version}",
+        "%version%",
+        "<tag>",
+        "{tag}",
+        "{{tag}}",
+        "<insert release notes>",
+        "insert release notes",
+        "release notes go here",
+        "lorem ipsum",
+    ] {
+        if lower.contains(exact) {
+            return true;
+        }
+    }
+    for word in ["todo", "tbd", "fixme", "placeholder"] {
+        if contains_word(&lower, word) {
+            return true;
+        }
+    }
+    false
+}
+
+fn contains_word(lower: &str, word: &str) -> bool {
+    lower.match_indices(word).any(|(index, _)| {
+        let before = lower.as_bytes().get(index.wrapping_sub(1));
+        let after = lower.as_bytes().get(index + word.len());
+        let boundary = |byte: Option<&u8>| {
+            byte.is_none_or(|byte| !byte.is_ascii_alphanumeric() && *byte != b'_')
+        };
+        boundary(before) && boundary(after)
+    })
+}
+
+fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool {
+    text.lines().any(|line| {
+        let spaces = line
+            .chars()
+            .take_while(|character| *character == ' ')
+            .count();
+        if spaces > 3 {
+            return false;
+        }
+        let trimmed = line.get(spaces..).unwrap_or_default();
+        let hashes = trimmed
+            .chars()
+            .take_while(|character| *character == '#')
+            .count();
+        if hashes == 0 || hashes > 6 {
+            return false;
+        }
+        let after_hashes = trimmed.get(hashes..).unwrap_or_default();
+        if !after_hashes
+            .chars()
+            .next()
+            .is_some_and(|character| character.is_whitespace())
+        {
+            return false;
+        }
+        let heading = after_hashes.trim_start();
+        !heading.is_empty()
+            && heading.split_whitespace().any(|token| {
+                let token = token.trim_matches(|character| {
+                    matches!(
+                        character,
+                        '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | ':' | '"' | '\''
+                    )
+                });
+                token == version || token == tag
+            })
+    })
+}
+
+fn read_utf8_file(path: &Path, label: &str) -> Result<String, String> {
+    let bytes =
+        fs::read(path).map_err(|error| format!("{label} is absent or unreadable: {error}"))?;
+    String::from_utf8(bytes).map_err(|error| format!("{label} is not valid UTF-8: {error}"))
+}
+
+fn resolve_candidate_tree(candidate_sha: &str) -> Result<String, String> {
+    let commit_args = vec![
+        "rev-parse".to_string(),
+        "--verify".to_string(),
+        format!("{candidate_sha}^{{commit}}"),
+    ];
+    let commit = capture_process_output("git", &commit_args, &[]).map_err(|error| error.message)?;
+    let commit = String::from_utf8(commit)
+        .map_err(|error| format!("git returned non-UTF-8 commit identity: {error}"))?;
+    if commit.trim() != candidate_sha {
+        return Err("candidate SHA did not resolve to itself as a commit".to_string());
+    }
+    let tree_args = vec!["rev-parse".to_string(), format!("{candidate_sha}^{{tree}}")];
+    let tree = capture_process_output("git", &tree_args, &[]).map_err(|error| error.message)?;
+    let tree = String::from_utf8(tree)
+        .map_err(|error| format!("git returned non-UTF-8 tree identity: {error}"))?;
+    let tree = tree.trim().to_string();
+    if !valid_hex_digest(&tree, 40) {
+        return Err("resolved candidate tree is not a full lowercase SHA".to_string());
+    }
+    Ok(tree)
+}
+
+fn write_admission_outputs(
+    evaluation: &AdmissionEvaluation,
+    receipt_path: &Path,
+    admitted_notes_path: &Path,
+) -> Result<(), String> {
+    let receipt = admission_receipt(evaluation);
+    for path in [admitted_notes_path, receipt_path] {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| format!("create {}: {error}", parent.display()))?;
+        }
+    }
+    if evaluation.violations.is_empty() {
+        let notes = evaluation
+            .notes_text
+            .as_ref()
+            .ok_or_else(|| "admission has no UTF-8 notes to copy".to_string())?;
+        ensure_output_compatible(
+            admitted_notes_path,
+            notes.as_bytes(),
+            "admitted release notes",
+        )?;
+        let receipt_text = pretty_json(&receipt)?;
+        ensure_output_compatible(receipt_path, receipt_text.as_bytes(), "admission receipt")?;
+        crate::reports::release_server::write_release_server_outputs_transactional(&[
+            (admitted_notes_path, notes.as_str()),
+            (receipt_path, receipt_text.as_str()),
+        ])?;
+    } else {
+        let receipt_text = pretty_json(&receipt)?;
+        ensure_output_compatible(receipt_path, receipt_text.as_bytes(), "admission receipt")?;
+        write_bytes_if_compatible(receipt_path, receipt_text.as_bytes(), "admission receipt")?;
+    }
+    Ok(())
+}
+
+fn admission_receipt(evaluation: &AdmissionEvaluation) -> Value {
+    let authority = evaluation.authority.as_ref();
+    let admitted = evaluation.violations.is_empty();
+    json!({
+        "schema": ADMISSION_SCHEMA,
+        "producer": "xtask github-release-notes admit",
+        "status": if admitted { "admitted" } else { "rejected_pre_publication" },
+        "version": authority.map(|value| value.version.clone()),
+        "tag": authority.map(|value| value.tag.clone()),
+        "target_commitish": authority.map(|value| value.target_commitish.clone()),
+        "candidate_sha": authority.map(|value| value.candidate_sha.clone()),
+        "candidate_tree": authority.map(|value| value.candidate_tree.clone()),
+        "packet_sha256": authority.map(|value| value.packet_sha256.clone()),
+        "notes_sha256": evaluation.notes_sha256,
+        "notes_len": evaluation.notes_len,
+        "prerelease": authority.map(|value| value.prerelease),
+        "copy_acceptance_issues": authority.map(|value| value.copy_acceptance_issues.clone()).unwrap_or_default(),
+        "admitted_notes_path": if admitted { Some(evaluation.admitted_notes_path.clone()) } else { None },
+        "violations": evaluation.violations,
+        "publication_mutation_attempted": false,
+        "recovery": if admitted {
+            "Pass only the immutable admitted-notes copy to the authorized release creation step, then verify the public GitHub readback before continuing distribution."
+        } else {
+            "Do not mutate GitHub. Repair or replace the release-notes packet and rerun admission in a fresh packet output before publication."
+        },
+        "non_claims": [
+            "admission is not editorial approval",
+            "packet row presence is structural validation, not proof of editorial substance",
+            "admission does not create or authorize a GitHub Release",
+            "a local --notes-file success is not public-body verification"
+        ]
+    })
+}
+
+struct VerificationEvaluation {
+    admission_tag: Option<String>,
+    admission_target: Option<String>,
+    admission_prerelease: Option<bool>,
+    expected_notes_sha256: Option<String>,
+    expected_notes_len: Option<u64>,
+    public_body_sha256: Option<String>,
+    public_body_len: Option<u64>,
+    byte_exact_body_match: bool,
+    violations: Vec<String>,
+}
+
+fn evaluate_verification(
+    admission_path: &Path,
+    release_json_path: &Path,
+) -> VerificationEvaluation {
+    let mut violations = Vec::new();
+    let admission_text = match read_utf8_file(admission_path, "release-notes admission receipt") {
+        Ok(text) => Some(text),
+        Err(error) => {
+            violations.push(error);
+            None
+        }
+    };
+    let admission = admission_text.and_then(|text| match serde_json::from_str::<Value>(&text) {
+        Ok(value) => Some(value),
+        Err(error) => {
+            violations.push(format!(
+                "release-notes admission receipt is malformed JSON: {error}"
+            ));
+            None
+        }
+    });
+
+    let mut admission_tag = None;
+    let mut admission_target = None;
+    let mut admission_prerelease = None;
+    let mut expected_notes_sha256 = None;
+    let mut expected_notes_len = None;
+    let mut expected_notes_text = None;
+    if let Some(admission) = admission {
+        if string_field(&admission, "schema") != Some(ADMISSION_SCHEMA) {
+            violations.push(format!(
+                "release-notes admission receipt schema must be `{ADMISSION_SCHEMA}`"
+            ));
+        }
+        if string_field(&admission, "status") != Some("admitted") {
+            violations.push(
+                "release-notes verification requires an admitted pre-publication receipt"
+                    .to_string(),
+            );
+        }
+        let admission_version = string_field(&admission, "version").map(str::to_string);
+        admission_tag = string_field(&admission, "tag").map(str::to_string);
+        admission_target = string_field(&admission, "target_commitish").map(str::to_string);
+        let admission_candidate_sha = string_field(&admission, "candidate_sha").map(str::to_string);
+        let admission_candidate_tree =
+            string_field(&admission, "candidate_tree").map(str::to_string);
+        admission_prerelease = admission.get("prerelease").and_then(Value::as_bool);
+        expected_notes_sha256 = string_field(&admission, "notes_sha256").map(str::to_string);
+        expected_notes_len = admission.get("notes_len").and_then(Value::as_u64);
+        if admission_version.is_none()
+            || admission_tag.is_none()
+            || admission_target.is_none()
+            || admission_candidate_sha.is_none()
+            || admission_candidate_tree.is_none()
+            || admission_prerelease.is_none()
+            || expected_notes_sha256.is_none()
+            || expected_notes_len.is_none()
+        {
+            violations.push(
+                "release-notes admission receipt is missing exact version, tag, target, candidate, prerelease, or notes identity"
+                    .to_string(),
+            );
+        }
+        if let Some(version) = admission_version.as_deref() {
+            if !valid_release_version(version) {
+                violations.push(
+                    "release-notes admission receipt version is not a supported release version"
+                        .to_string(),
+                );
+            }
+            let expected_tag = format!("v{version}");
+            if admission_tag.as_deref() != Some(expected_tag.as_str()) {
+                violations.push(
+                    "release-notes admission receipt tag does not exactly match its version"
+                        .to_string(),
+                );
+            }
+            if valid_release_version(version)
+                && admission_prerelease != Some(version.contains("-rc."))
+            {
+                violations.push(
+                    "release-notes admission receipt prerelease bit does not match its version"
+                        .to_string(),
+                );
+            }
+        }
+        for (label, value) in [
+            ("target identity", admission_target.as_deref()),
+            ("candidate SHA", admission_candidate_sha.as_deref()),
+            ("candidate tree", admission_candidate_tree.as_deref()),
+        ] {
+            if value.is_some_and(|value| !valid_hex_digest(value, 40)) {
+                violations.push(format!(
+                    "release-notes admission receipt {label} is not a 40-character lowercase hex identity"
+                ));
+            }
+        }
+        if admission_target != admission_candidate_sha {
+            violations.push(
+                "release-notes admission receipt target identity differs from its candidate SHA"
+                    .to_string(),
+            );
+        }
+        if expected_notes_sha256
+            .as_deref()
+            .is_some_and(|digest| !valid_hex_digest(digest, 64))
+        {
+            violations.push(
+                "release-notes admission receipt notes digest is not a 64-character lowercase hex SHA-256"
+                    .to_string(),
+            );
+        }
+        let admitted_path = admission
+            .get("admitted_notes_path")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if admitted_path.is_empty() || admitted_path.chars().any(char::is_control) {
+            violations.push(
+                "release-notes admission receipt does not name an immutable admitted notes copy"
+                    .to_string(),
+            );
+        } else {
+            match fs::read(admitted_path) {
+                Ok(bytes) => {
+                    let actual_digest = sha256_bytes(&bytes);
+                    if Some(actual_digest.as_str()) != expected_notes_sha256.as_deref() {
+                        violations.push(
+                            "immutable admitted release-notes copy changed or no longer matches its receipt digest"
+                                .to_string(),
+                        );
+                    }
+                    if expected_notes_len != Some(bytes.len() as u64) {
+                        violations.push(
+                            "immutable admitted release-notes copy length no longer matches its receipt"
+                                .to_string(),
+                        );
+                    }
+                    match String::from_utf8(bytes) {
+                        Ok(text) => expected_notes_text = Some(text),
+                        Err(_) => violations.push(
+                            "immutable admitted release-notes copy is no longer valid UTF-8"
+                                .to_string(),
+                        ),
+                    }
+                }
+                Err(error) => violations.push(format!(
+                    "immutable admitted release-notes copy is absent or unreadable: {error}"
+                )),
+            }
+        }
+    }
+
+    let release_text = match read_utf8_file(release_json_path, "GitHub Release readback JSON") {
+        Ok(text) => Some(text),
+        Err(error) => {
+            violations.push(error);
+            None
+        }
+    };
+    let release = release_text.and_then(|text| match serde_json::from_str::<Value>(&text) {
+        Ok(value) => Some(value),
+        Err(error) => {
+            violations.push(format!(
+                "GitHub Release readback is malformed JSON: {error}"
+            ));
+            None
+        }
+    });
+    let mut public_body_sha256 = None;
+    let mut public_body_len = None;
+    let mut byte_exact_body_match = false;
+    if let Some(release) = release {
+        let body = release.get("body").and_then(Value::as_str);
+        match body {
+            Some(body) => {
+                public_body_sha256 = Some(sha256_bytes(body.as_bytes()));
+                public_body_len = Some(body.len() as u64);
+                if body.trim().is_empty() {
+                    violations.push(
+                        "public GitHub Release body is empty or whitespace-only".to_string(),
+                    );
+                }
+                if let Some(expected) = expected_notes_text.as_ref() {
+                    byte_exact_body_match = body == expected;
+                    if !byte_exact_body_match {
+                        violations.push(
+                            "public GitHub Release body does not match the authorized notes byte-for-byte"
+                                .to_string(),
+                        );
+                    }
+                }
+            }
+            None => violations.push(
+                "public GitHub Release readback has no string `body`; post-publication copy is unverified"
+                    .to_string(),
+            ),
+        }
+        if string_field(&release, "tagName") != admission_tag.as_deref() {
+            violations.push(
+                "public GitHub Release tag differs from the authorized release tag".to_string(),
+            );
+        }
+        if string_field(&release, "targetCommitish") != admission_target.as_deref() {
+            violations.push(
+                "public GitHub Release target identity differs from the authorized candidate SHA"
+                    .to_string(),
+            );
+        }
+        if bool_field(&release, "isDraft") != Some(false) {
+            violations.push(
+                "public GitHub Release readback is a draft or does not expose `isDraft: false`"
+                    .to_string(),
+            );
+        }
+        if bool_field(&release, "isPrerelease") != admission_prerelease {
+            violations.push(
+                "public GitHub Release prerelease state differs from the authorized packet"
+                    .to_string(),
+            );
+        }
+    }
+
+    violations.sort();
+    violations.dedup();
+    VerificationEvaluation {
+        admission_tag,
+        admission_target,
+        admission_prerelease,
+        expected_notes_sha256,
+        expected_notes_len,
+        public_body_sha256,
+        public_body_len,
+        byte_exact_body_match,
+        violations,
+    }
+}
+
+fn verification_receipt(evaluation: &VerificationEvaluation) -> Value {
+    let verified = evaluation.violations.is_empty();
+    json!({
+        "schema": VERIFICATION_SCHEMA,
+        "producer": "xtask github-release-notes verify",
+        "status": if verified { "verified" } else { "failed_public_verification" },
+        "tag": evaluation.admission_tag,
+        "target_commitish": evaluation.admission_target,
+        "prerelease": evaluation.admission_prerelease,
+        "expected_notes_sha256": evaluation.expected_notes_sha256,
+        "expected_notes_len": evaluation.expected_notes_len,
+        "public_body_sha256": evaluation.public_body_sha256,
+        "public_body_len": evaluation.public_body_len,
+        "byte_exact_body_match": evaluation.byte_exact_body_match,
+        "violations": evaluation.violations,
+        "publication_hold": !verified,
+        "recovery": if verified {
+            "Public GitHub Release copy matches the authorized bytes; continue only the separately authorized distribution sequence."
+        } else {
+            "Hold publication. Record the public state and obtain a corrective-release decision through the existing #1470 authority; do not automatically edit, retarget, retry, or roll back the public release."
+        },
+        "non_claims": [
+            "verification is not editorial approval",
+            "verification validates the local admission receipt's internal consistency but does not authenticate its producer",
+            "verification does not prove assets, registry publication, marketplace publication, or installability",
+            "a failed public verification is evidence for a corrective-release decision, not automatic rollback authority"
+        ]
+    })
+}
+
+fn string_field<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
+    value.get(field).and_then(Value::as_str)
+}
+
+fn bool_field(value: &Value, field: &str) -> Option<bool> {
+    value.get(field).and_then(Value::as_bool)
+}
+
+fn pretty_json(value: &Value) -> Result<String, String> {
+    serde_json::to_string_pretty(value).map_err(|error| format!("serialize receipt: {error}"))
+}
+
+fn write_json_receipt(path: &Path, value: &Value) -> Result<(), String> {
+    let text = pretty_json(value)?;
+    write_bytes_if_compatible(path, text.as_bytes(), "JSON receipt")
+}
+
+fn ensure_output_compatible(path: &Path, bytes: &[u8], label: &str) -> Result<(), String> {
+    match fs::read(path) {
+        Ok(existing) if existing == bytes => Ok(()),
+        Ok(_) => Err(format!(
+            "refusing to replace existing {label}; use a fresh packet output"
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("cannot inspect existing {label}: {error}")),
+    }
+}
+
+fn write_bytes_if_compatible(path: &Path, bytes: &[u8], label: &str) -> Result<(), String> {
+    ensure_output_compatible(path, bytes, label)?;
+    if path.exists() {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("create {}: {error}", parent.display()))?;
+    }
+    fs::write(path, bytes).map_err(|error| format!("write {}: {error}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::normalize_path;
+    use crate::reports::release_server::sha256_bytes;
+
+    const VERSION: &str = "0.11.0";
+    const TAG: &str = "v0.11.0";
+    const CANDIDATE: &str = "1111111111111111111111111111111111111111";
+    const TREE: &str = "2222222222222222222222222222222222222222";
+
+    fn write_test_file(path: &Path, bytes: &[u8]) {
+        if let Some(parent) = path.parent() {
+            assert!(fs::create_dir_all(parent).is_ok(), "create test directory");
+        }
+        assert!(fs::write(path, bytes).is_ok(), "write test file");
+    }
+
+    fn test_json_value(text: &str) -> Value {
+        let parsed: Result<Value, _> = serde_json::from_str(text);
+        assert!(parsed.is_ok(), "test JSON must parse");
+        parsed.unwrap_or_else(|_| serde_json::json!({}))
+    }
+
+    fn positive_notes() -> String {
+        "# ripr 0.11.0\n\nStatic mutation-exposure analyzer update with documented compatibility boundaries.\n\nCompatibility: existing Rust workspace inputs remain subject to the documented static-evidence limits.\n".to_string()
+    }
+
+    fn packet_text() -> &'static str {
+        "{\"schema\":\"ripr.test_note_packet.v1\",\"accepted\":true}\n"
+    }
+
+    fn authority_json(notes_sha256: &str) -> String {
+        authority_json_for(VERSION, TAG, false, notes_sha256)
+    }
+
+    fn authority_json_for(
+        version: &str,
+        tag: &str,
+        prerelease: bool,
+        notes_sha256: &str,
+    ) -> String {
+        serde_json::json!({
+            "schema": AUTHORITY_SCHEMA,
+            "authority_issue": 1469,
+            "version": version,
+            "tag": tag,
+            "target_commitish": CANDIDATE,
+            "candidate_sha": CANDIDATE,
+            "candidate_tree": TREE,
+            "packet_sha256": sha256_bytes(packet_text().as_bytes()),
+            "notes_sha256": notes_sha256,
+            "prerelease": prerelease,
+            "copy_acceptance_issues": [1466, 1805],
+            "shipped_product": ["ripr is a static mutation-exposure analyzer for Rust workspaces."],
+            "compatibility": ["Existing Rust workspace inputs remain within documented static-evidence boundaries."],
+            "non_claims": ["This packet does not claim runtime mutation outcomes or editorial approval automation."]
+        })
+        .to_string()
+    }
+
+    fn resolver_ok(_candidate: &str) -> Result<String, String> {
+        Ok(TREE.to_string())
+    }
+
+    fn admission_fixture(
+        name: &str,
+        notes: &[u8],
+        authority: &str,
+    ) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
+        let root = crate::tests::temp_dir(name);
+        let authority_path = root.join("authority.json");
+        let packet_path = root.join("note-packet.json");
+        let notes_path = root.join("release-notes.md");
+        let receipt_path = root.join("admission.json");
+        let admitted_path = root.join("admitted-release-notes.md");
+        write_test_file(&authority_path, authority.as_bytes());
+        write_test_file(&packet_path, packet_text().as_bytes());
+        write_test_file(&notes_path, notes);
+        (
+            authority_path,
+            packet_path,
+            notes_path,
+            receipt_path,
+            admitted_path,
+        )
+    }
+
+    fn evaluate_positive_or_negative(
+        name: &str,
+        notes: &[u8],
+        authority: &str,
+    ) -> (AdmissionEvaluation, PathBuf) {
+        let (authority_path, packet_path, notes_path, _receipt_path, admitted_path) =
+            admission_fixture(name, notes, authority);
+        let evaluation = evaluate_admission(
+            &authority_path,
+            &packet_path,
+            &notes_path,
+            normalize_path(&admitted_path),
+            &mut resolver_ok,
+        );
+        (evaluation, admitted_path)
+    }
+
+    #[test]
+    fn admission_accepts_exact_packet_bound_notes() {
+        let notes = positive_notes();
+        let authority = authority_json(&sha256_bytes(notes.as_bytes()));
+        let (evaluation, _admitted_path) =
+            evaluate_positive_or_negative("notes-admission-positive", notes.as_bytes(), &authority);
+        assert!(
+            evaluation.violations.is_empty(),
+            "{:?}",
+            evaluation.violations
+        );
+        let receipt = admission_receipt(&evaluation);
+        assert_eq!(receipt["status"], "admitted");
+        assert_eq!(receipt["notes_sha256"], sha256_bytes(notes.as_bytes()));
+    }
+
+    #[test]
+    fn admission_accepts_prerelease_candidate_bound_notes() {
+        let notes = "# ripr v0.11.0-rc.1\n\nStatic mutation-exposure analyzer release candidate with documented compatibility boundaries.\n".to_string();
+        let authority = authority_json_for(
+            "0.11.0-rc.1",
+            "v0.11.0-rc.1",
+            true,
+            &sha256_bytes(notes.as_bytes()),
+        );
+        let (evaluation, _admitted_path) = evaluate_positive_or_negative(
+            "notes-admission-prerelease-positive",
+            notes.as_bytes(),
+            &authority,
+        );
+        assert!(
+            evaluation.violations.is_empty(),
+            "{:?}",
+            evaluation.violations
+        );
+        let receipt = admission_receipt(&evaluation);
+        assert_eq!(receipt["status"], "admitted");
+        assert_eq!(receipt["prerelease"], true);
+    }
+
+    #[test]
+    fn admission_rejects_discriminating_bad_inputs() {
+        let good = positive_notes();
+        let wrong_digest = "4444444444444444444444444444444444444444444444444444444444444444";
+        let whitespace = "  \n\t".to_string();
+        let placeholder = good.replace("Compatibility", "TODO Compatibility");
+        let wrong_version = good.replace("0.11.0", "0.10.0");
+        let suffixed_version = good.replace("0.11.0", "0.11.0-hotfix");
+        let improperly_formatted_heading = good.replacen("# ripr", "#ripr", 1);
+        for (name, notes, authority, expected) in [
+            (
+                "whitespace",
+                whitespace.clone(),
+                authority_json(&sha256_bytes(whitespace.as_bytes())),
+                "whitespace-only",
+            ),
+            (
+                "placeholder",
+                placeholder.clone(),
+                authority_json(&sha256_bytes(placeholder.as_bytes())),
+                "unresolved placeholder",
+            ),
+            (
+                "wrong-version",
+                wrong_version.clone(),
+                authority_json(&sha256_bytes(wrong_version.as_bytes())),
+                "Markdown heading",
+            ),
+            (
+                "suffixed-version",
+                suffixed_version.clone(),
+                authority_json(&sha256_bytes(suffixed_version.as_bytes())),
+                "Markdown heading",
+            ),
+            (
+                "improperly-formatted-heading",
+                improperly_formatted_heading.clone(),
+                authority_json(&sha256_bytes(improperly_formatted_heading.as_bytes())),
+                "Markdown heading",
+            ),
+            (
+                "stale-digest",
+                good.clone(),
+                authority_json(wrong_digest),
+                "notes digest",
+            ),
+        ] {
+            let (evaluation, _) = evaluate_positive_or_negative(
+                &format!("notes-admission-{name}"),
+                notes.as_bytes(),
+                &authority,
+            );
+            assert!(
+                evaluation
+                    .violations
+                    .iter()
+                    .any(|violation| violation.contains(expected)),
+                "{name}: {:?} missing {expected}",
+                evaluation.violations
+            );
+        }
+    }
+
+    #[test]
+    fn admission_rejects_missing_notes_candidate_and_packet_defects() {
+        let good = positive_notes();
+        let digest = sha256_bytes(good.as_bytes());
+        let root = crate::tests::temp_dir("notes-admission-missing-file");
+        let authority_path = root.join("authority.json");
+        let packet_path = root.join("note-packet.json");
+        let missing_notes = root.join("missing.md");
+        write_test_file(&authority_path, authority_json(&digest).as_bytes());
+        write_test_file(&packet_path, packet_text().as_bytes());
+        let missing_file = evaluate_admission(
+            &authority_path,
+            &packet_path,
+            &missing_notes,
+            normalize_path(&root.join("admitted.md")),
+            &mut resolver_ok,
+        );
+        assert!(
+            missing_file
+                .violations
+                .iter()
+                .any(|violation| violation.contains("absent or unreadable"))
+        );
+
+        let (authority_path, packet_path, notes_path, _receipt, admitted) = admission_fixture(
+            "notes-admission-packet-digest-mismatch",
+            good.as_bytes(),
+            &authority_json(&digest),
+        );
+        write_test_file(
+            &packet_path,
+            b"{\"schema\":\"ripr.test_note_packet.v1\",\"accepted\":false}\n",
+        );
+        let packet_mismatch = evaluate_admission(
+            &authority_path,
+            &packet_path,
+            &notes_path,
+            normalize_path(&admitted),
+            &mut resolver_ok,
+        );
+        assert!(
+            packet_mismatch
+                .violations
+                .iter()
+                .any(|violation| violation.contains("packet bytes do not match"))
+        );
+
+        let mut packet: Value = test_json_value(&authority_json(&digest));
+        packet["target_commitish"] = serde_json::json!("9999999999999999999999999999999999999999");
+        let (evaluation, _) = evaluate_positive_or_negative(
+            "notes-admission-target-mismatch",
+            good.as_bytes(),
+            &packet.to_string(),
+        );
+        assert!(
+            evaluation
+                .violations
+                .iter()
+                .any(|violation| violation.contains("target identity differs"))
+        );
+
+        let rc_notes = "# ripr v0.11.0-rc.1\n\nRelease-candidate notes with documented compatibility boundaries.\n";
+        let mismatched_prerelease = authority_json_for(
+            "0.11.0-rc.1",
+            "v0.11.0-rc.1",
+            false,
+            &sha256_bytes(rc_notes.as_bytes()),
+        );
+        let (evaluation, _) = evaluate_positive_or_negative(
+            "notes-admission-prerelease-bit-mismatch",
+            rc_notes.as_bytes(),
+            &mismatched_prerelease,
+        );
+        assert!(
+            evaluation
+                .violations
+                .iter()
+                .any(|violation| violation.contains("prerelease bit"))
+        );
+
+        let mut packet: Value = test_json_value(&authority_json(&digest));
+        packet["copy_acceptance_issues"] = serde_json::json!([1466]);
+        let (evaluation, _) = evaluate_positive_or_negative(
+            "notes-admission-missing-copy-acceptance",
+            good.as_bytes(),
+            &packet.to_string(),
+        );
+        assert!(
+            evaluation
+                .violations
+                .iter()
+                .any(|violation| violation.contains("#1805"))
+        );
+
+        let mut packet: Value = test_json_value(&authority_json(&digest));
+        packet["compatibility"] = serde_json::json!([]);
+        let (evaluation, _) = evaluate_positive_or_negative(
+            "notes-admission-empty-compatibility-packet",
+            good.as_bytes(),
+            &packet.to_string(),
+        );
+        assert!(
+            evaluation
+                .violations
+                .iter()
+                .any(|violation| violation.contains("non-empty compatibility"))
+        );
+
+        let (authority_path, packet_path, notes_path, _receipt, admitted) = admission_fixture(
+            "notes-admission-tree-mismatch",
+            good.as_bytes(),
+            &authority_json(&digest),
+        );
+        let mut wrong_tree =
+            |_candidate: &str| Ok("5555555555555555555555555555555555555555".to_string());
+        let evaluation = evaluate_admission(
+            &authority_path,
+            &packet_path,
+            &notes_path,
+            normalize_path(&admitted),
+            &mut wrong_tree,
+        );
+        assert!(
+            evaluation
+                .violations
+                .iter()
+                .any(|violation| violation.contains("candidate tree"))
+        );
+    }
+
+    fn release_json(body: &str) -> String {
+        serde_json::json!({
+            "tagName": TAG,
+            "targetCommitish": CANDIDATE,
+            "isDraft": false,
+            "isPrerelease": false,
+            "body": body,
+            "url": "https://github.com/EffortlessMetrics/ripr/releases/tag/v0.11.0"
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn verifier_accepts_byte_exact_public_readback() {
+        let root = crate::tests::temp_dir("notes-verify-positive");
+        let notes = positive_notes();
+        let authority = authority_json(&sha256_bytes(notes.as_bytes()));
+        let (authority_path, packet_path, notes_path, admission_path, admitted_path) =
+            admission_fixture("notes-verify-positive-input", notes.as_bytes(), &authority);
+        let evaluation = evaluate_admission(
+            &authority_path,
+            &packet_path,
+            &notes_path,
+            normalize_path(&admitted_path),
+            &mut resolver_ok,
+        );
+        assert!(
+            write_admission_outputs(&evaluation, &admission_path, &admitted_path).is_ok(),
+            "write admitted notes fixture"
+        );
+        let release_path = root.join("release.json");
+        let mock_published_body_result = fs::read_to_string(&admitted_path);
+        assert!(
+            mock_published_body_result.is_ok(),
+            "mock transport must read the admitted copy"
+        );
+        let mock_published_body = mock_published_body_result.unwrap_or_default();
+        assert_eq!(mock_published_body, notes);
+        write_test_file(&release_path, release_json(&mock_published_body).as_bytes());
+        let verification = evaluate_verification(&admission_path, &release_path);
+        assert!(
+            verification.violations.is_empty(),
+            "{:?}",
+            verification.violations
+        );
+        let receipt = verification_receipt(&verification);
+        assert_eq!(receipt["status"], "verified");
+        assert_eq!(receipt["byte_exact_body_match"], true);
+    }
+
+    #[test]
+    fn verifier_rejects_missing_empty_truncated_and_substituted_public_copy() {
+        let notes = positive_notes();
+        let authority = authority_json(&sha256_bytes(notes.as_bytes()));
+        let (authority_path, packet_path, notes_path, admission_path, admitted_path) =
+            admission_fixture("notes-verify-negative-input", notes.as_bytes(), &authority);
+        let evaluation = evaluate_admission(
+            &authority_path,
+            &packet_path,
+            &notes_path,
+            normalize_path(&admitted_path),
+            &mut resolver_ok,
+        );
+        assert!(
+            write_admission_outputs(&evaluation, &admission_path, &admitted_path).is_ok(),
+            "write admitted notes fixture"
+        );
+
+        for (name, release_json, expected) in [
+            (
+                "missing-body",
+                serde_json::json!({
+                    "tagName": TAG,
+                    "targetCommitish": CANDIDATE,
+                    "isDraft": false,
+                    "isPrerelease": false
+                })
+                .to_string(),
+                "no string `body`",
+            ),
+            (
+                "empty-body",
+                release_json(" \n\t"),
+                "empty or whitespace-only",
+            ),
+            (
+                "truncated-body",
+                release_json(&notes[..notes.len().saturating_sub(4)]),
+                "does not match the authorized notes byte-for-byte",
+            ),
+            (
+                "tag-substitution",
+                release_json(&notes).replace(TAG, "v0.10.0"),
+                "tag differs",
+            ),
+            (
+                "ref-substitution",
+                release_json(&notes).replace(CANDIDATE, "9999999999999999999999999999999999999999"),
+                "target identity differs",
+            ),
+        ] {
+            let root = crate::tests::temp_dir(&format!("notes-verify-{name}"));
+            let release_path = root.join("release.json");
+            write_test_file(&release_path, release_json.as_bytes());
+            let verification = evaluate_verification(&admission_path, &release_path);
+            assert!(
+                verification
+                    .violations
+                    .iter()
+                    .any(|violation| violation.contains(expected)),
+                "{name}: {:?} missing {expected}",
+                verification.violations
+            );
+        }
+    }
+
+    #[test]
+    fn verifier_rejects_internally_invalid_admission_identity() {
+        let notes = positive_notes();
+        let authority = authority_json(&sha256_bytes(notes.as_bytes()));
+        let (authority_path, packet_path, notes_path, admission_path, admitted_path) =
+            admission_fixture(
+                "notes-verify-invalid-admission-identity",
+                notes.as_bytes(),
+                &authority,
+            );
+        let evaluation = evaluate_admission(
+            &authority_path,
+            &packet_path,
+            &notes_path,
+            normalize_path(&admitted_path),
+            &mut resolver_ok,
+        );
+        assert!(
+            write_admission_outputs(&evaluation, &admission_path, &admitted_path).is_ok(),
+            "write admitted notes fixture"
+        );
+        let admission_text_result = fs::read_to_string(&admission_path);
+        assert!(admission_text_result.is_ok(), "read admission fixture");
+        let admission_text = admission_text_result.unwrap_or_default();
+        let mut admission = test_json_value(&admission_text);
+        admission["target_commitish"] = serde_json::json!("main");
+        let serialized_result = serde_json::to_string_pretty(&admission);
+        assert!(serialized_result.is_ok(), "serialize admission fixture");
+        let serialized = serialized_result.unwrap_or_default();
+        assert!(
+            fs::write(&admission_path, serialized).is_ok(),
+            "mutate admission fixture"
+        );
+        let root = crate::tests::temp_dir("notes-verify-invalid-admission-release");
+        let release_path = root.join("release.json");
+        write_test_file(
+            &release_path,
+            release_json(&notes).replace(CANDIDATE, "main").as_bytes(),
+        );
+        let verification = evaluate_verification(&admission_path, &release_path);
+        assert!(
+            verification
+                .violations
+                .iter()
+                .any(|violation| violation.contains("admission receipt target identity")),
+            "{:?}",
+            verification.violations
+        );
+    }
+
+    #[test]
+    fn rejected_admission_retains_receipt_without_admitted_copy() {
+        let whitespace = " \n\t".to_string();
+        let authority = authority_json(&sha256_bytes(whitespace.as_bytes()));
+        let (authority_path, packet_path, notes_path, receipt_path, admitted_path) =
+            admission_fixture(
+                "notes-admission-rejected-output",
+                whitespace.as_bytes(),
+                &authority,
+            );
+        let evaluation = evaluate_admission(
+            &authority_path,
+            &packet_path,
+            &notes_path,
+            normalize_path(&admitted_path),
+            &mut resolver_ok,
+        );
+        assert!(!evaluation.violations.is_empty());
+        assert!(
+            write_admission_outputs(&evaluation, &receipt_path, &admitted_path).is_ok(),
+            "write rejection receipt"
+        );
+        assert!(receipt_path.exists(), "rejection receipt retained");
+        assert!(
+            !admitted_path.exists(),
+            "rejected admission must not create a publishable copy"
+        );
+    }
+
+    #[test]
+    fn release_versions_reject_noncanonical_shapes() {
+        for invalid in ["0.11.0-", "01.11.0", "0.11.0-rc.01", "0.11.0-rc.0"] {
+            assert!(!valid_release_version(invalid), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn verifier_rejects_substituted_local_admitted_copy() {
+        let notes = positive_notes();
+        let authority = authority_json(&sha256_bytes(notes.as_bytes()));
+        let (authority_path, packet_path, notes_path, admission_path, admitted_path) =
+            admission_fixture(
+                "notes-verify-local-substitution",
+                notes.as_bytes(),
+                &authority,
+            );
+        let evaluation = evaluate_admission(
+            &authority_path,
+            &packet_path,
+            &notes_path,
+            normalize_path(&admitted_path),
+            &mut resolver_ok,
+        );
+        assert!(
+            write_admission_outputs(&evaluation, &admission_path, &admitted_path).is_ok(),
+            "write admitted notes fixture"
+        );
+        assert!(
+            fs::write(&admitted_path, format!("{notes}\nmutated\n")).is_ok(),
+            "mutate admitted notes fixture"
+        );
+        let root = crate::tests::temp_dir("notes-verify-local-substitution-release");
+        let release_path = root.join("release.json");
+        write_test_file(&release_path, release_json(&notes).as_bytes());
+        let verification = evaluate_verification(&admission_path, &release_path);
+        assert!(
+            verification
+                .violations
+                .iter()
+                .any(|violation| violation.contains("copy changed"))
+        );
+    }
+}

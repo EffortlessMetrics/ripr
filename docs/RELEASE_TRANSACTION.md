@@ -81,6 +81,11 @@ VERSION=0.11.0
 PACKET_ROOT="$(pwd)/target/ripr/release-transaction/${VERSION}"
 mkdir -p "$PACKET_ROOT"
 RELEASE_NOTES="$PACKET_ROOT/release-notes.md"
+NOTE_PACKET="$PACKET_ROOT/note-packet.json"
+RELEASE_NOTES_AUTHORITY="$PACKET_ROOT/release-notes-authority.json"
+ADMISSION_RECEIPT="$PACKET_ROOT/github-release-notes-admission.json"
+ADMITTED_RELEASE_NOTES="$PACKET_ROOT/admitted-release-notes.md"
+GITHUB_RELEASE_VERIFICATION_RECEIPT="$PACKET_ROOT/github-release-notes-verification.json"
 PUBLICATION_RECEIPT="$PACKET_ROOT/publication-receipt.json"
 POLICY_BEFORE="$PACKET_ROOT/policy-before.json"
 POLICY_EXCEPTION="$PACKET_ROOT/policy-temporary-exception.json"
@@ -550,6 +555,66 @@ git -C "$SOURCE_ROOT" rev-parse "$SOURCE_RELEASE_HEAD"
 Publish one channel at a time and receipt it before the next. These templates
 require #1470; they are not permission to publish from this documentation PR.
 
+Before any GitHub Release mutation, retain the exact immutable #1469 note
+packet as `NOTE_PACKET` and its accepted machine-readable authority projection
+as `RELEASE_NOTES_AUTHORITY`. The projection must carry `authority_issue:
+1469`, the exact version/tag/target/candidate SHA/candidate tree, the packet
+and release-notes SHA-256 digests, the intended prerelease bit, the #1466 and
+#1805 acceptance identities, and substantive shipped-product, compatibility,
+and non-claims rows. It must already be accepted as the machine-readable
+projection of the retained packet. If that accepted projection does not exist,
+stop; do not manufacture editorial acceptance in the runbook. Admission checks
+consistency among the projection, packet bytes, notes bytes and Git candidate;
+it does not prove correct extraction or editorial acceptance. The projection
+is exactly one UTF-8 JSON object with no additional fields. Its `version` is
+the exact release placement named by `tag` (`0.11.0` for stable or
+`0.11.0-rc.N` for a release candidate), not an independently inferred product
+version:
+
+```json
+{
+  "schema": "ripr.github_release_notes_authority.v1",
+  "authority_issue": 1469,
+  "version": "0.11.0",
+  "tag": "v0.11.0",
+  "target_commitish": "<40 lowercase hex candidate SHA>",
+  "candidate_sha": "<the same 40 lowercase hex candidate SHA>",
+  "candidate_tree": "<40 lowercase hex candidate tree>",
+  "packet_sha256": "<64 lowercase hex SHA-256 of note-packet.json>",
+  "notes_sha256": "<64 lowercase hex SHA-256 of release-notes.md>",
+  "prerelease": false,
+  "copy_acceptance_issues": [1466, 1805],
+  "shipped_product": ["<accepted shipped-product packet rows>"],
+  "compatibility": ["<accepted compatibility packet rows>"],
+  "non_claims": ["<accepted non-claims packet rows>"]
+}
+```
+
+The source-owned admission step verifies the retained packet bytes and digest,
+resolves the candidate SHA/tree in the exact source checkout, requires the
+notes to carry a Markdown heading naming the authorized version or tag,
+rejects absent, empty/whitespace-only, unresolved-placeholder,
+wrong-version/ref, stale, or candidate-mismatched notes, and copies the
+accepted bytes once to `ADMITTED_RELEASE_NOTES`. Only that immutable copy may
+be passed to `gh release create --notes-file`. Admission is machine
+validation, not a replacement for editorial review.
+
+```bash
+set -euo pipefail
+# [LOCAL-MUTATING] repo=source exact release checkout + packet; admit exact GitHub Release notes before remote mutation
+assert_live_pin_guard
+test -s "$NOTE_PACKET"
+test -s "$RELEASE_NOTES_AUTHORITY"
+test -s "$RELEASE_NOTES"
+(cd "$SOURCE_ROOT" && cargo xtask github-release-notes admit \
+  --authority "$RELEASE_NOTES_AUTHORITY" \
+  --packet "$NOTE_PACKET" \
+  --notes-file "$RELEASE_NOTES" \
+  --receipt "$ADMISSION_RECEIPT" \
+  --admitted-notes "$ADMITTED_RELEASE_NOTES")
+jq -e --arg tag "v${VERSION}" --arg head "$SOURCE_RELEASE_HEAD" '.schema == "ripr.github_release_notes_admission.v1" and .status == "admitted" and .tag == $tag and .target_commitish == $head and (.violations | length) == 0' "$ADMISSION_RECEIPT" >/dev/null
+```
+
 ```bash
 set -euo pipefail
 # [EXTERNAL-PUBLISHING] repo=source; explicit #1470 crate/tag authorization only
@@ -581,16 +646,34 @@ curl -fsSL -A "ripr-release-transaction/${VERSION} (+https://github.com/Effortle
 set -euo pipefail
 # [EXTERNAL-PUBLISHING] repo=source; explicit #1470 GitHub-release authorization only
 assert_live_pin_guard
-gh release create "v${VERSION}" --repo EffortlessMetrics/ripr --target "$SOURCE_RELEASE_HEAD" --title "ripr ${VERSION}" --notes-file "$RELEASE_NOTES"
+gh release create "v${VERSION}" --repo EffortlessMetrics/ripr --target "$SOURCE_RELEASE_HEAD" --title "ripr ${VERSION}" --notes-file "$ADMITTED_RELEASE_NOTES"
 ```
 
 ```bash
 set -euo pipefail
-# [READ-ONLY] repo=source/public; receipt GitHub release before next channel
-gh release view "v${VERSION}" --repo EffortlessMetrics/ripr --json tagName,targetCommitish,isDraft,isPrerelease,assets,url
-gh release view "v${VERSION}" --repo EffortlessMetrics/ripr --json tagName,targetCommitish,isDraft,isPrerelease > "$PACKET_ROOT/github-release-receipt.json"
+# [READ-ONLY] repo=source/public; verify the public GitHub Release body before next channel
+gh release view "v${VERSION}" --repo EffortlessMetrics/ripr --json tagName,targetCommitish,isDraft,isPrerelease,assets,url,body
+gh release view "v${VERSION}" --repo EffortlessMetrics/ripr --json tagName,targetCommitish,isDraft,isPrerelease,body > "$PACKET_ROOT/github-release-receipt.json"
 jq -e --arg tag "v${VERSION}" --arg head "$SOURCE_RELEASE_HEAD" '.tagName == $tag and .targetCommitish == $head and .isDraft == false and .isPrerelease == false' "$PACKET_ROOT/github-release-receipt.json" >/dev/null
+(cd "$SOURCE_ROOT" && cargo xtask github-release-notes verify \
+  --admission "$ADMISSION_RECEIPT" \
+  --release-json "$PACKET_ROOT/github-release-receipt.json" \
+  --receipt "$GITHUB_RELEASE_VERIFICATION_RECEIPT")
+jq -e '.schema == "ripr.github_release_notes_verification.v1" and .status == "verified" and .byte_exact_body_match == true and (.violations | length) == 0' "$GITHUB_RELEASE_VERIFICATION_RECEIPT" >/dev/null
 ```
+
+A failed body readback is a post-publication verification failure and publication
+hold even when the tag or assets exist. Stop later channels, retain both
+receipts and the public state, and obtain a corrective-release decision through
+#1470. Do not automatically edit the public Release body, retarget the tag,
+retry an irreversible mutation, or manufacture a rollback.
+
+The tag push can also start the push-triggered server build/attestation
+workflow before the GitHub Release exists. Its upload job is dispatch-only so
+that path cannot bypass release-notes admission or byte-exact public body
+verification. That automatic run is not the server-artifact receipt; the
+explicitly authorized dispatch below, after byte-exact body verification, is
+the receipted channel execution.
 
 ```bash
 set -euo pipefail
