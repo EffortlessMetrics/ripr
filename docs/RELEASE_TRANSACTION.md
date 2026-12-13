@@ -596,8 +596,10 @@ notes to carry a Markdown heading naming the authorized version or tag,
 rejects absent, empty/whitespace-only, unresolved-placeholder,
 wrong-version/ref, stale, or candidate-mismatched notes, and copies the
 accepted bytes once to `ADMITTED_RELEASE_NOTES`. Only that immutable copy may
-be passed to `gh release create --notes-file`. Admission is machine
-validation, not a replacement for editorial review.
+be passed to the source-owned create step, which revalidates its digest and
+release identity immediately before invoking the existing `gh release create
+--notes-file` transport. Admission is machine validation, not a replacement
+for editorial review.
 
 ```bash
 set -euo pipefail
@@ -646,7 +648,9 @@ curl -fsSL -A "ripr-release-transaction/${VERSION} (+https://github.com/Effortle
 set -euo pipefail
 # [EXTERNAL-PUBLISHING] repo=source; explicit #1470 GitHub-release authorization only
 assert_live_pin_guard
-gh release create "v${VERSION}" --repo EffortlessMetrics/ripr --target "$SOURCE_RELEASE_HEAD" --title "ripr ${VERSION}" --notes-file "$ADMITTED_RELEASE_NOTES"
+(cd "$SOURCE_ROOT" && cargo xtask github-release-notes create \
+  --admission "$ADMISSION_RECEIPT" \
+  --repo EffortlessMetrics/ripr)
 ```
 
 ```bash

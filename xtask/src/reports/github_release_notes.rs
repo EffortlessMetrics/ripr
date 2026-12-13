@@ -1,10 +1,11 @@
 //! GitHub Release-notes admission and post-publication body verification.
 //!
-//! This command is a fail-closed controller boundary. It does not create,
-//! edit, delete, retarget, or retry a GitHub Release. Admission produces a
-//! byte-exact immutable copy and receipt before any remote mutation; the
-//! verifier compares the public GitHub readback with that authorized copy and
-//! records failure as a publication hold.
+//! This command family is a fail-closed controller boundary. Admission produces
+//! a byte-exact immutable copy and receipt before any remote mutation; creation
+//! revalidates that copy before invoking the explicitly authorized GitHub
+//! transport; the verifier compares the public GitHub readback with those
+//! authorized bytes and records failure as a publication hold. It never edits,
+//! deletes, retargets, or retries a GitHub Release.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -14,15 +15,16 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::reports::release_server::sha256_bytes;
-use crate::run::capture_process_output;
+use crate::run::{capture_process_output, run_owned};
 
 const AUTHORITY_SCHEMA: &str = "ripr.github_release_notes_authority.v1";
 const ADMISSION_SCHEMA: &str = "ripr.github_release_notes_admission.v1";
 const VERIFICATION_SCHEMA: &str = "ripr.github_release_notes_verification.v1";
 const PACKET_AUTHORITY_ISSUE: u64 = 1469;
 const REQUIRED_COPY_ACCEPTANCE_ISSUES: [u64; 2] = [1466, 1805];
+const RELEASE_REPOSITORY: &str = "EffortlessMetrics/ripr";
 
-const USAGE: &str = "usage: cargo xtask github-release-notes <admit|verify> ...\n  admit --authority <authority.json> --packet <note-packet.json> --notes-file <release-notes.md> --receipt <admission.json> --admitted-notes <admitted-release-notes.md>\n  verify --admission <admission.json> --release-json <github-release.json> --receipt <verification.json>";
+const USAGE: &str = "usage: cargo xtask github-release-notes <admit|create|verify> ...\n  admit --authority <authority.json> --packet <note-packet.json> --notes-file <release-notes.md> --receipt <admission.json> --admitted-notes <admitted-release-notes.md>\n  create --admission <admission.json> --repo <owner/repo>\n  verify --admission <admission.json> --release-json <github-release.json> --receipt <verification.json>";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -59,6 +61,7 @@ pub(crate) fn github_release_notes(args: &[String]) -> Result<(), String> {
     }
     match args.first().map(String::as_str) {
         Some("admit") => admit_github_release_notes(&args[1..]),
+        Some("create") => create_github_release_notes(&args[1..]),
         Some("verify") => verify_github_release_notes(&args[1..]),
         _ => Err(USAGE.to_string()),
     }
@@ -83,6 +86,10 @@ fn admit_github_release_notes(args: &[String]) -> Result<(), String> {
     let admitted_notes = PathBuf::from(required_field(&fields, "--admitted-notes", USAGE)?);
     validate_output_path(&receipt, "admission receipt")?;
     validate_output_path(&admitted_notes, "admitted release notes")?;
+    validate_distinct_output_paths(
+        &[&authority, &packet, &notes_file],
+        &[&receipt, &admitted_notes],
+    )?;
 
     let mut resolver = |candidate_sha: &str| resolve_candidate_tree(candidate_sha);
     let evaluation = evaluate_admission(
@@ -108,12 +115,86 @@ fn admit_github_release_notes(args: &[String]) -> Result<(), String> {
     }
 }
 
+fn create_github_release_notes(args: &[String]) -> Result<(), String> {
+    let fields = parse_fields(args, &["--admission", "--repo"], USAGE)?;
+    let admission = PathBuf::from(required_field(&fields, "--admission", USAGE)?);
+    let repository = required_field(&fields, "--repo", USAGE)?;
+    if repository.chars().any(char::is_control) {
+        return Err("GitHub repository contains a control character".to_string());
+    }
+    let readback = read_admission_receipt(&admission);
+    create_github_release_with_runner(&readback, &repository, |args| run_owned("gh", args))?;
+    eprintln!(
+        "created GitHub Release through the admitted-notes transport; verify the public readback before continuing distribution"
+    );
+    Ok(())
+}
+
+fn create_github_release_with_runner(
+    readback: &AdmissionReadback,
+    repository: &str,
+    mut create: impl FnMut(&[String]) -> Result<(), String>,
+) -> Result<(), String> {
+    if repository != RELEASE_REPOSITORY {
+        return Err(format!(
+            "refusing GitHub Release creation for `{repository}`; the source-owned release controller only admits `{RELEASE_REPOSITORY}`"
+        ));
+    }
+    if !readback.violations.is_empty() {
+        return Err(format!(
+            "refusing GitHub Release creation before remote mutation because the admitted-notes copy is not valid: {}",
+            readback.violations.join("; ")
+        ));
+    }
+    let version = readback
+        .version
+        .as_deref()
+        .ok_or_else(|| "admission receipt is missing its version".to_string())?;
+    let tag = readback
+        .tag
+        .as_deref()
+        .ok_or_else(|| "admission receipt is missing its tag".to_string())?;
+    let target = readback
+        .target_commitish
+        .as_deref()
+        .ok_or_else(|| "admission receipt is missing its target identity".to_string())?;
+    let prerelease = readback
+        .prerelease
+        .ok_or_else(|| "admission receipt is missing its prerelease bit".to_string())?;
+    let admitted_notes_path = readback
+        .admitted_notes_path
+        .as_deref()
+        .ok_or_else(|| "admission receipt is missing its admitted notes path".to_string())?;
+    if readback.notes_text.is_none() {
+        return Err("admitted release notes are unavailable or not UTF-8".to_string());
+    }
+
+    let mut create_args = vec![
+        "release".to_string(),
+        "create".to_string(),
+        tag.to_string(),
+        "--repo".to_string(),
+        repository.to_string(),
+        "--target".to_string(),
+        target.to_string(),
+        "--title".to_string(),
+        format!("ripr {version}"),
+        "--notes-file".to_string(),
+        admitted_notes_path.to_string(),
+    ];
+    if prerelease {
+        create_args.push("--prerelease".to_string());
+    }
+    create(&create_args)
+}
+
 fn verify_github_release_notes(args: &[String]) -> Result<(), String> {
     let fields = parse_fields(args, &["--admission", "--release-json", "--receipt"], USAGE)?;
     let admission = PathBuf::from(required_field(&fields, "--admission", USAGE)?);
     let release_json = PathBuf::from(required_field(&fields, "--release-json", USAGE)?);
     let receipt = PathBuf::from(required_field(&fields, "--receipt", USAGE)?);
     validate_output_path(&receipt, "verification receipt")?;
+    validate_distinct_output_paths(&[&admission, &release_json], &[&receipt])?;
 
     let evaluation = evaluate_verification(&admission, &release_json);
     write_json_receipt(&receipt, &verification_receipt(&evaluation))?;
@@ -185,6 +266,37 @@ fn validate_output_path(path: &Path, label: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+fn validate_distinct_output_paths(inputs: &[&Path], outputs: &[&Path]) -> Result<(), String> {
+    for (index, output) in outputs.iter().enumerate() {
+        for other in outputs.iter().skip(index + 1) {
+            if path_key(output) == path_key(other) {
+                return Err(format!(
+                    "output paths `{}` and `{}` must be distinct",
+                    output.display(),
+                    other.display()
+                ));
+            }
+        }
+        for input in inputs {
+            if path_key(output) == path_key(input) {
+                return Err(format!(
+                    "output path `{}` must not replace input `{}`",
+                    output.display(),
+                    input.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn path_key(path: &Path) -> PathBuf {
+    std::path::absolute(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .components()
+        .collect()
 }
 
 fn evaluate_admission(
@@ -610,10 +722,27 @@ fn admission_receipt(evaluation: &AdmissionEvaluation) -> Value {
     })
 }
 
+#[derive(Default)]
+struct AdmissionReadback {
+    version: Option<String>,
+    tag: Option<String>,
+    target_commitish: Option<String>,
+    candidate_sha: Option<String>,
+    candidate_tree: Option<String>,
+    prerelease: Option<bool>,
+    packet_sha256: Option<String>,
+    notes_sha256: Option<String>,
+    notes_len: Option<u64>,
+    admitted_notes_path: Option<String>,
+    notes_text: Option<String>,
+    violations: Vec<String>,
+}
+
 struct VerificationEvaluation {
     admission_tag: Option<String>,
     admission_target: Option<String>,
     admission_prerelease: Option<bool>,
+    packet_sha256: Option<String>,
     expected_notes_sha256: Option<String>,
     expected_notes_len: Option<u64>,
     public_body_sha256: Option<String>,
@@ -622,10 +751,8 @@ struct VerificationEvaluation {
     violations: Vec<String>,
 }
 
-fn evaluate_verification(
-    admission_path: &Path,
-    release_json_path: &Path,
-) -> VerificationEvaluation {
+fn read_admission_receipt(admission_path: &Path) -> AdmissionReadback {
+    let mut readback = AdmissionReadback::default();
     let mut violations = Vec::new();
     let admission_text = match read_utf8_file(admission_path, "release-notes admission receipt") {
         Ok(text) => Some(text),
@@ -644,12 +771,6 @@ fn evaluate_verification(
         }
     });
 
-    let mut admission_tag = None;
-    let mut admission_target = None;
-    let mut admission_prerelease = None;
-    let mut expected_notes_sha256 = None;
-    let mut expected_notes_len = None;
-    let mut expected_notes_text = None;
     if let Some(admission) = admission {
         if string_field(&admission, "schema") != Some(ADMISSION_SCHEMA) {
             violations.push(format!(
@@ -657,35 +778,34 @@ fn evaluate_verification(
             ));
         }
         if string_field(&admission, "status") != Some("admitted") {
-            violations.push(
-                "release-notes verification requires an admitted pre-publication receipt"
-                    .to_string(),
-            );
+            violations.push("release-notes admission receipt status is not admitted".to_string());
         }
-        let admission_version = string_field(&admission, "version").map(str::to_string);
-        admission_tag = string_field(&admission, "tag").map(str::to_string);
-        admission_target = string_field(&admission, "target_commitish").map(str::to_string);
-        let admission_candidate_sha = string_field(&admission, "candidate_sha").map(str::to_string);
-        let admission_candidate_tree =
-            string_field(&admission, "candidate_tree").map(str::to_string);
-        admission_prerelease = admission.get("prerelease").and_then(Value::as_bool);
-        expected_notes_sha256 = string_field(&admission, "notes_sha256").map(str::to_string);
-        expected_notes_len = admission.get("notes_len").and_then(Value::as_u64);
-        if admission_version.is_none()
-            || admission_tag.is_none()
-            || admission_target.is_none()
-            || admission_candidate_sha.is_none()
-            || admission_candidate_tree.is_none()
-            || admission_prerelease.is_none()
-            || expected_notes_sha256.is_none()
-            || expected_notes_len.is_none()
+        readback.version = string_field(&admission, "version").map(str::to_string);
+        readback.tag = string_field(&admission, "tag").map(str::to_string);
+        readback.target_commitish =
+            string_field(&admission, "target_commitish").map(str::to_string);
+        readback.candidate_sha = string_field(&admission, "candidate_sha").map(str::to_string);
+        readback.candidate_tree = string_field(&admission, "candidate_tree").map(str::to_string);
+        readback.prerelease = admission.get("prerelease").and_then(Value::as_bool);
+        readback.packet_sha256 = string_field(&admission, "packet_sha256").map(str::to_string);
+        readback.notes_sha256 = string_field(&admission, "notes_sha256").map(str::to_string);
+        readback.notes_len = admission.get("notes_len").and_then(Value::as_u64);
+        if readback.version.is_none()
+            || readback.tag.is_none()
+            || readback.target_commitish.is_none()
+            || readback.candidate_sha.is_none()
+            || readback.candidate_tree.is_none()
+            || readback.prerelease.is_none()
+            || readback.packet_sha256.is_none()
+            || readback.notes_sha256.is_none()
+            || readback.notes_len.is_none()
         {
             violations.push(
-                "release-notes admission receipt is missing exact version, tag, target, candidate, prerelease, or notes identity"
+                "release-notes admission receipt is missing exact version, tag, target, candidate, prerelease, packet, or notes identity"
                     .to_string(),
             );
         }
-        if let Some(version) = admission_version.as_deref() {
+        if let Some(version) = readback.version.as_deref() {
             if !valid_release_version(version) {
                 violations.push(
                     "release-notes admission receipt version is not a supported release version"
@@ -693,14 +813,14 @@ fn evaluate_verification(
                 );
             }
             let expected_tag = format!("v{version}");
-            if admission_tag.as_deref() != Some(expected_tag.as_str()) {
+            if readback.tag.as_deref() != Some(expected_tag.as_str()) {
                 violations.push(
                     "release-notes admission receipt tag does not exactly match its version"
                         .to_string(),
                 );
             }
             if valid_release_version(version)
-                && admission_prerelease != Some(version.contains("-rc."))
+                && readback.prerelease != Some(version.contains("-rc."))
             {
                 violations.push(
                     "release-notes admission receipt prerelease bit does not match its version"
@@ -709,9 +829,9 @@ fn evaluate_verification(
             }
         }
         for (label, value) in [
-            ("target identity", admission_target.as_deref()),
-            ("candidate SHA", admission_candidate_sha.as_deref()),
-            ("candidate tree", admission_candidate_tree.as_deref()),
+            ("target identity", readback.target_commitish.as_deref()),
+            ("candidate SHA", readback.candidate_sha.as_deref()),
+            ("candidate tree", readback.candidate_tree.as_deref()),
         ] {
             if value.is_some_and(|value| !valid_hex_digest(value, 40)) {
                 violations.push(format!(
@@ -719,48 +839,55 @@ fn evaluate_verification(
                 ));
             }
         }
-        if admission_target != admission_candidate_sha {
+        if readback.target_commitish != readback.candidate_sha {
             violations.push(
                 "release-notes admission receipt target identity differs from its candidate SHA"
                     .to_string(),
             );
         }
-        if expected_notes_sha256
-            .as_deref()
-            .is_some_and(|digest| !valid_hex_digest(digest, 64))
-        {
-            violations.push(
-                "release-notes admission receipt notes digest is not a 64-character lowercase hex SHA-256"
-                    .to_string(),
-            );
+        for (label, value) in [
+            ("packet digest", readback.packet_sha256.as_deref()),
+            ("notes digest", readback.notes_sha256.as_deref()),
+        ] {
+            if value.is_some_and(|digest| !valid_hex_digest(digest, 64)) {
+                violations.push(format!(
+                    "release-notes admission receipt {label} is not a 64-character lowercase hex SHA-256"
+                ));
+            }
         }
         let admitted_path = admission
             .get("admitted_notes_path")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        if admitted_path.is_empty() || admitted_path.chars().any(char::is_control) {
+        if admitted_path.is_empty()
+            || admitted_path.chars().any(char::is_control)
+            || Path::new(admitted_path)
+                .components()
+                .any(|part| matches!(part, Component::ParentDir))
+        {
             violations.push(
                 "release-notes admission receipt does not name an immutable admitted notes copy"
                     .to_string(),
             );
         } else {
+            readback.admitted_notes_path = Some(admitted_path.to_string());
             match fs::read(admitted_path) {
                 Ok(bytes) => {
                     let actual_digest = sha256_bytes(&bytes);
-                    if Some(actual_digest.as_str()) != expected_notes_sha256.as_deref() {
+                    if Some(actual_digest.as_str()) != readback.notes_sha256.as_deref() {
                         violations.push(
                             "immutable admitted release-notes copy changed or no longer matches its receipt digest"
                                 .to_string(),
                         );
                     }
-                    if expected_notes_len != Some(bytes.len() as u64) {
+                    if readback.notes_len != Some(bytes.len() as u64) {
                         violations.push(
                             "immutable admitted release-notes copy length no longer matches its receipt"
                                 .to_string(),
                         );
                     }
                     match String::from_utf8(bytes) {
-                        Ok(text) => expected_notes_text = Some(text),
+                        Ok(text) => readback.notes_text = Some(text),
                         Err(_) => violations.push(
                             "immutable admitted release-notes copy is no longer valid UTF-8"
                                 .to_string(),
@@ -773,6 +900,27 @@ fn evaluate_verification(
             }
         }
     }
+    readback.violations = violations;
+    readback
+}
+
+fn evaluate_verification(
+    admission_path: &Path,
+    release_json_path: &Path,
+) -> VerificationEvaluation {
+    let mut violations = Vec::new();
+    let AdmissionReadback {
+        tag: admission_tag,
+        target_commitish: admission_target,
+        prerelease: admission_prerelease,
+        packet_sha256,
+        notes_sha256: expected_notes_sha256,
+        notes_len: expected_notes_len,
+        notes_text: expected_notes_text,
+        violations: admission_violations,
+        ..
+    } = read_admission_receipt(admission_path);
+    violations.extend(admission_violations);
 
     let release_text = match read_utf8_file(release_json_path, "GitHub Release readback JSON") {
         Ok(text) => Some(text),
@@ -850,6 +998,7 @@ fn evaluate_verification(
         admission_tag,
         admission_target,
         admission_prerelease,
+        packet_sha256,
         expected_notes_sha256,
         expected_notes_len,
         public_body_sha256,
@@ -868,6 +1017,7 @@ fn verification_receipt(evaluation: &VerificationEvaluation) -> Value {
         "tag": evaluation.admission_tag,
         "target_commitish": evaluation.admission_target,
         "prerelease": evaluation.admission_prerelease,
+        "packet_sha256": evaluation.packet_sha256,
         "expected_notes_sha256": evaluation.expected_notes_sha256,
         "expected_notes_len": evaluation.expected_notes_len,
         "public_body_sha256": evaluation.public_body_sha256,
@@ -1279,6 +1429,148 @@ mod tests {
         .to_string()
     }
 
+    fn write_valid_admission_fixture(
+        name: &str,
+        version: &str,
+        tag: &str,
+        prerelease: bool,
+        notes: &str,
+    ) -> (PathBuf, PathBuf) {
+        let authority =
+            authority_json_for(version, tag, prerelease, &sha256_bytes(notes.as_bytes()));
+        let (authority_path, packet_path, notes_path, admission_path, admitted_path) =
+            admission_fixture(name, notes.as_bytes(), &authority);
+        let evaluation = evaluate_admission(
+            &authority_path,
+            &packet_path,
+            &notes_path,
+            normalize_path(&admitted_path),
+            &mut resolver_ok,
+        );
+        assert!(
+            evaluation.violations.is_empty(),
+            "{name}: {:?}",
+            evaluation.violations
+        );
+        assert!(
+            write_admission_outputs(&evaluation, &admission_path, &admitted_path).is_ok(),
+            "write admitted notes fixture"
+        );
+        (admission_path, admitted_path)
+    }
+
+    #[test]
+    fn create_invokes_transport_with_exact_admitted_copy_and_identity() {
+        let notes = positive_notes();
+        let (admission_path, admitted_path) = write_valid_admission_fixture(
+            "notes-create-positive-input",
+            VERSION,
+            TAG,
+            false,
+            &notes,
+        );
+        let readback = read_admission_receipt(&admission_path);
+        assert!(readback.violations.is_empty(), "{:?}", readback.violations);
+        let mut transport_args = None;
+        let result = create_github_release_with_runner(&readback, RELEASE_REPOSITORY, |args| {
+            transport_args = Some(args.to_vec());
+            Ok(())
+        });
+        assert!(
+            result.is_ok(),
+            "valid admission should reach mock transport"
+        );
+        assert!(transport_args.is_some(), "mock transport did not run");
+        let transport_args = transport_args.unwrap_or_else(Vec::new);
+        assert_eq!(transport_args[0..3], ["release", "create", TAG]);
+        assert!(transport_args.contains(&"--repo".to_string()));
+        assert!(transport_args.contains(&RELEASE_REPOSITORY.to_string()));
+        assert!(transport_args.contains(&"--target".to_string()));
+        assert!(transport_args.contains(&CANDIDATE.to_string()));
+        assert!(transport_args.contains(&"--title".to_string()));
+        assert!(transport_args.contains(&format!("ripr {VERSION}")));
+        assert!(!transport_args.contains(&"--prerelease".to_string()));
+        let notes_flag = transport_args
+            .iter()
+            .position(|argument| argument == "--notes-file");
+        assert!(notes_flag.is_some(), "missing notes-file argument");
+        let notes_flag = notes_flag.unwrap_or(0);
+        let expected_notes_path = normalize_path(&admitted_path);
+        assert_eq!(
+            transport_args.get(notes_flag + 1),
+            Some(&expected_notes_path)
+        );
+        let mock_published_body = transport_args
+            .get(notes_flag + 1)
+            .and_then(|path| fs::read_to_string(path).ok());
+        assert_eq!(mock_published_body, Some(notes));
+    }
+
+    #[test]
+    fn create_marks_prerelease_and_refuses_invalid_copy_before_transport() {
+        let rc_notes = "# ripr v0.11.0-rc.1\n\nRelease-candidate notes with documented compatibility boundaries.\n";
+        let (rc_admission_path, _rc_admitted_path) = write_valid_admission_fixture(
+            "notes-create-prerelease-input",
+            "0.11.0-rc.1",
+            "v0.11.0-rc.1",
+            true,
+            rc_notes,
+        );
+        let rc_readback = read_admission_receipt(&rc_admission_path);
+        let mut transport_args = None;
+        let result = create_github_release_with_runner(&rc_readback, RELEASE_REPOSITORY, |args| {
+            transport_args = Some(args.to_vec());
+            Ok(())
+        });
+        assert!(result.is_ok(), "valid prerelease admission should create");
+        assert!(
+            transport_args
+                .unwrap_or_else(Vec::new)
+                .contains(&"--prerelease".to_string()),
+            "prerelease bit must reach the transport"
+        );
+
+        let notes = positive_notes();
+        let (admission_path, admitted_path) = write_valid_admission_fixture(
+            "notes-create-mutated-copy-input",
+            VERSION,
+            TAG,
+            false,
+            &notes,
+        );
+        assert!(
+            fs::write(&admitted_path, format!("{notes}\nmutated\n")).is_ok(),
+            "mutate admitted notes fixture"
+        );
+        let readback = read_admission_receipt(&admission_path);
+        let mut transport_attempted = false;
+        let result = create_github_release_with_runner(&readback, RELEASE_REPOSITORY, |_args| {
+            transport_attempted = true;
+            Ok(())
+        });
+        assert!(result.is_err(), "mutated copy must refuse creation");
+        assert!(
+            !transport_attempted,
+            "remote mutation must not be attempted"
+        );
+
+        let (valid_admission_path, _) = write_valid_admission_fixture(
+            "notes-create-wrong-repository-input",
+            VERSION,
+            TAG,
+            false,
+            &notes,
+        );
+        let valid_readback = read_admission_receipt(&valid_admission_path);
+        let result =
+            create_github_release_with_runner(&valid_readback, "example/not-ripr", |_args| {
+                transport_attempted = true;
+                Ok(())
+            });
+        assert!(result.is_err(), "wrong repository must refuse creation");
+        assert!(!transport_attempted, "wrong repository must not mutate");
+    }
+
     #[test]
     fn verifier_accepts_byte_exact_public_readback() {
         let root = crate::tests::temp_dir("notes-verify-positive");
@@ -1459,6 +1751,26 @@ mod tests {
         assert!(
             !admitted_path.exists(),
             "rejected admission must not create a publishable copy"
+        );
+    }
+
+    #[test]
+    fn output_paths_reject_input_or_output_collision() {
+        let root = crate::tests::temp_dir("notes-output-path-collisions");
+        let input = root.join("input.md");
+        let receipt = root.join("receipt.json");
+        let admitted = root.join("admitted.md");
+        assert!(
+            validate_distinct_output_paths(&[&input], &[&receipt, &admitted]).is_ok(),
+            "distinct input/output paths"
+        );
+        assert!(
+            validate_distinct_output_paths(&[&input], &[&input]).is_err(),
+            "output replacing input"
+        );
+        assert!(
+            validate_distinct_output_paths(&[&input], &[&receipt, &receipt]).is_err(),
+            "duplicate outputs"
         );
     }
 

@@ -454,6 +454,7 @@ pub(crate) fn known_commands() -> Vec<&'static str> {
         "ci-routed-rust-result --plan-path <plan.json> --execution-path <execution.json> --download-outcome <outcome> --expected-repository <owner/repo> --expected-workflow <workflow-ref> --expected-event <event> --expected-base <sha> --expected-pr-head <sha> --expected-pr-head-tree <tree> --expected-trust-class <class> --expected-authoritative-applicability <route> --expected-route <route> --expected-subject <sha> --expected-subject-tree <tree> --expected-changed-paths-sha256 <digest> --expected-changed-path-count <count> --expected-changed-paths-utf8 <bool> --expected-toolchain-identity <digest> --expected-cargo-identity <digest> --expected-cargo-lock-sha256 <digest> --expected-cache-identity <identity> --expected-cache-hit <state> --expected-cache-matched-identity <identity> --expected-runner-os <os> --expected-runner-arch <arch> --expected-runner-image-os <image> --expected-runner-image-version <version> --expected-artifact-identity <identity> --child-conclusion <state> --self-hosted-selection-attempted <bool> --private-runner-secret-requested <bool> --org-runner-query-attempted <bool>",
         "release-distribution-catalog --product-version <version> --channel <stable|rc> --stable-tag <tag> [--rc-tag <tag>] --manifest <path> --repository <owner/repo> [--out <path>]",
         "github-release-notes admit --authority <authority.json> --packet <note-packet.json> --notes-file <release-notes.md> --receipt <admission.json> --admitted-notes <admitted-release-notes.md>",
+        "github-release-notes create --admission <admission.json> --repo <owner/repo>",
         "github-release-notes verify --admission <admission.json> --release-json <github-release.json> --receipt <verification.json>",
         "release-server-archive (--version <product>|--release-version <placement>) --target <triple> --executable <name> --archive <zip|tar.gz>",
         "release-server-manifest (--version <product>|--release-version <placement>) --repository <owner/repo>",
@@ -1273,6 +1274,14 @@ pub(crate) fn command_catalog() -> Vec<CommandCatalogEntry> {
             false,
             false,
             "Validates packet-bound GitHub Release notes and writes only the selected local admission receipt/copy; it performs no remote mutation.",
+        ),
+        command_entry(
+            "github-release-notes create --admission <admission.json> --repo <owner/repo>",
+            "external_state_mutating",
+            "one GitHub Release creation through the existing gh transport",
+            true,
+            false,
+            "Revalidates the admitted notes copy and release identity immediately before one explicitly invoked GitHub Release creation; it never edits, retargets, or retries a release.",
         ),
         command_entry(
             "github-release-notes verify --admission <admission.json> --release-json <github-release.json> --receipt <verification.json>",

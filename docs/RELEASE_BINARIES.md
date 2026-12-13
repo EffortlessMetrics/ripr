@@ -132,8 +132,8 @@ The legacy `release-upload-assets` CLI stops channel-suffixed inputs **before**
 calling GitHub. It never creates a GitHub Release: a missing or unverifiable
 release is a fail-closed publication stop because release creation must come
 from the admitted release-notes runbook (the `github-release-notes admit`
-xtask step, then the explicitly authorized `gh release create --notes-file`
-step).
+xtask step, then the explicitly authorized `github-release-notes create`
+transport step).
 Once the exact release already exists, the legacy stable asset upload behavior
 (including `--clobber` for its validated asset set) is unchanged. The workflow
 upload job runs only for explicit `workflow_dispatch` execution: a tag push may

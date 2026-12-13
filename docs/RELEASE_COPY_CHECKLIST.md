@@ -62,9 +62,10 @@ not in the public release body.
       unresolved-placeholder, wrong-version/ref, stale-digest, or
       candidate-mismatched input is a pre-publication stop, not a publish
       retry.
-- [ ] `gh release create --notes-file` receives only the immutable admitted
-      copy named in the admission receipt, never a mutable working file that
-      could be replaced after review.
+- [ ] `cargo xtask github-release-notes create` revalidates the immutable
+      admitted copy named in the admission receipt immediately before invoking
+      the existing `gh release create --notes-file` transport, never a mutable
+      working file that could be replaced after review.
 - [ ] After publication, `cargo xtask github-release-notes verify` compares
       GitHub's actual API `body`, `tagName`, `targetCommitish`, draft state,
       and prerelease state against the admitted copy before later channels.
@@ -195,12 +196,13 @@ The guard is **not** wired into `cargo xtask check-pr` yet; running the
 command is an advisory step during release prep. Promote it to a gate
 only after a release cycle confirms it stays low-noise.
 
-`cargo xtask github-release-notes admit` and `cargo xtask
-github-release-notes verify` are separate exact-release controller checks,
-not prose-quality or editorial-review replacements. Admission binds the
-accepted bytes to the retained `#1469` packet before mutation; verification
-compares the public GitHub API body byte-for-byte afterward. They complement
-this checklist and do not weaken the human copy review above.
+`cargo xtask github-release-notes admit`, `create`, and `verify` are separate
+exact-release controller checks, not prose-quality or editorial-review
+replacements. Admission binds the accepted bytes to the retained `#1469`
+packet before mutation; creation revalidates those bytes at the transport
+boundary; verification compares the public GitHub API body byte-for-byte
+afterward. They complement this checklist and do not weaken the human copy
+review above.
 
 ## Origin
 

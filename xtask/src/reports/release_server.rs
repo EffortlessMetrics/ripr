@@ -347,7 +347,7 @@ fn release_upload_assets_with_runner(
     let view_args = vec!["release".to_string(), "view".to_string(), tag.clone()];
     if !release_exists(&view_args)? {
         return Err(format!(
-            "refusing to upload release assets because GitHub Release `{tag}` does not already exist or could not be verified; create it only through the admitted release-notes runbook (`cargo xtask github-release-notes admit` plus the explicitly authorized `gh release create --notes-file` step). This uploader never creates a release or substitutes release notes"
+            "refusing to upload release assets because GitHub Release `{tag}` does not already exist or could not be verified; create it only through the admitted release-notes runbook (`cargo xtask github-release-notes admit` plus the explicitly authorized `cargo xtask github-release-notes create` step). This uploader never creates a release or substitutes release notes"
         ));
     }
 
