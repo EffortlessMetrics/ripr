@@ -102,7 +102,7 @@ cargo xtask fixtures [name]
 cargo xtask gh-pr-status --pr <number>
 cargo xtask github-release-notes admit --authority <authority.json> --packet <note-packet.json> --notes-file <release-notes.md> --receipt <admission.json> --admitted-notes <admitted-release-notes.md>
 cargo xtask github-release-notes create --admission <admission.json> --repo <owner/repo>
-cargo xtask github-release-notes verify --admission <admission.json> --release-json <github-release.json> --receipt <verification.json>
+cargo xtask github-release-notes verify --admission <admission.json> --release-json <github-release.json> --tag-object <github-tag-object.sha> --receipt <verification.json>
 cargo xtask golden-drift
 cargo xtask goldens bless <name> --reason <reason>
 cargo xtask goldens check

@@ -455,7 +455,7 @@ pub(crate) fn known_commands() -> Vec<&'static str> {
         "release-distribution-catalog --product-version <version> --channel <stable|rc> --stable-tag <tag> [--rc-tag <tag>] --manifest <path> --repository <owner/repo> [--out <path>]",
         "github-release-notes admit --authority <authority.json> --packet <note-packet.json> --notes-file <release-notes.md> --receipt <admission.json> --admitted-notes <admitted-release-notes.md>",
         "github-release-notes create --admission <admission.json> --repo <owner/repo>",
-        "github-release-notes verify --admission <admission.json> --release-json <github-release.json> --receipt <verification.json>",
+        "github-release-notes verify --admission <admission.json> --release-json <github-release.json> --tag-object <github-tag-object.sha> --receipt <verification.json>",
         "release-server-archive (--version <product>|--release-version <placement>) --target <triple> --executable <name> --archive <zip|tar.gz>",
         "release-server-manifest (--version <product>|--release-version <placement>) --repository <owner/repo>",
         "release-final-server-subjects --version <version> --repository <owner/repo> --candidate-sha <sha> --candidate-tree <tree> --dist <directory> --out <fresh-directory>",
@@ -1284,7 +1284,7 @@ pub(crate) fn command_catalog() -> Vec<CommandCatalogEntry> {
             "Revalidates the admitted notes copy and release identity immediately before one explicitly invoked GitHub Release creation, passing the exact bytes through `--notes-file -`; it never edits, retargets, or retries a release.",
         ),
         command_entry(
-            "github-release-notes verify --admission <admission.json> --release-json <github-release.json> --receipt <verification.json>",
+            "github-release-notes verify --admission <admission.json> --release-json <github-release.json> --tag-object <github-tag-object.sha> --receipt <verification.json>",
             "mutating",
             "the selected post-publication verification receipt",
             false,

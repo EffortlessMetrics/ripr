@@ -28,7 +28,7 @@ const REQUIRED_COPY_ACCEPTANCE_ISSUES: [u64; 2] = [1466, 1805];
 const RELEASE_REPOSITORY: &str = "EffortlessMetrics/ripr";
 const GITHUB_HOST: &str = "github.com";
 
-const USAGE: &str = "usage: cargo xtask github-release-notes <admit|create|verify> ...\n  admit --authority <authority.json> --packet <note-packet.json> --notes-file <release-notes.md> --receipt <admission.json> --admitted-notes <admitted-release-notes.md>\n  create --admission <admission.json> --repo <owner/repo>\n  verify --admission <admission.json> --release-json <github-release.json> --receipt <verification.json>";
+const USAGE: &str = "usage: cargo xtask github-release-notes <admit|create|verify> ...\n  admit --authority <authority.json> --packet <note-packet.json> --notes-file <release-notes.md> --receipt <admission.json> --admitted-notes <admitted-release-notes.md>\n  create --admission <admission.json> --repo <owner/repo>\n  verify --admission <admission.json> --release-json <github-release.json> --tag-object <github-tag-object.sha> --receipt <verification.json>";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -231,14 +231,19 @@ fn remote_tag_target(repository: &str, tag: &str) -> Result<String, String> {
 }
 
 fn verify_github_release_notes(args: &[String]) -> Result<(), String> {
-    let fields = parse_fields(args, &["--admission", "--release-json", "--receipt"], USAGE)?;
+    let fields = parse_fields(
+        args,
+        &["--admission", "--release-json", "--tag-object", "--receipt"],
+        USAGE,
+    )?;
     let admission = PathBuf::from(required_field(&fields, "--admission", USAGE)?);
     let release_json = PathBuf::from(required_field(&fields, "--release-json", USAGE)?);
+    let tag_object = PathBuf::from(required_field(&fields, "--tag-object", USAGE)?);
     let receipt = PathBuf::from(required_field(&fields, "--receipt", USAGE)?);
     validate_output_path(&receipt, "verification receipt")?;
-    validate_distinct_output_paths(&[&admission, &release_json], &[&receipt])?;
+    validate_distinct_output_paths(&[&admission, &release_json, &tag_object], &[&receipt])?;
 
-    let evaluation = evaluate_verification(&admission, &release_json);
+    let evaluation = evaluate_verification(&admission, &release_json, &tag_object);
     write_json_receipt(&receipt, &verification_receipt(&evaluation))?;
     if evaluation.violations.is_empty() {
         eprintln!(
@@ -859,6 +864,7 @@ struct VerificationEvaluation {
     packet_sha256: Option<String>,
     expected_notes_sha256: Option<String>,
     expected_notes_len: Option<u64>,
+    public_tag_object_target: Option<String>,
     public_body_sha256: Option<String>,
     public_body_len: Option<u64>,
     byte_exact_body_match: bool,
@@ -1062,6 +1068,7 @@ fn read_admission_receipt(admission_path: &Path) -> AdmissionReadback {
 fn evaluate_verification(
     admission_path: &Path,
     release_json_path: &Path,
+    tag_object_path: &Path,
 ) -> VerificationEvaluation {
     let mut violations = Vec::new();
     let AdmissionReadback {
@@ -1076,6 +1083,37 @@ fn evaluate_verification(
         ..
     } = read_admission_receipt(admission_path);
     violations.extend(admission_violations);
+
+    let mut public_tag_object_target = None;
+    let tag_object_text = match read_utf8_file(
+        tag_object_path,
+        "post-publication GitHub tag object readback",
+    ) {
+        Ok(text) => Some(text),
+        Err(error) => {
+            violations.push(error);
+            None
+        }
+    };
+    if let Some(text) = tag_object_text {
+        let target = text.trim();
+        if !valid_hex_digest(target, 40) {
+            violations.push(
+                "post-publication GitHub tag object readback is not a full lowercase commit SHA"
+                    .to_string(),
+            );
+        } else {
+            if let Some(expected) = admission_target.as_deref()
+                && target != expected
+            {
+                violations.push(
+                    "post-publication GitHub tag object target differs from the authorized candidate SHA"
+                        .to_string(),
+                );
+            }
+            public_tag_object_target = Some(target.to_string());
+        }
+    }
 
     let release_text = match read_utf8_file(release_json_path, "GitHub Release readback JSON") {
         Ok(text) => Some(text),
@@ -1156,6 +1194,7 @@ fn evaluate_verification(
         packet_sha256,
         expected_notes_sha256,
         expected_notes_len,
+        public_tag_object_target,
         public_body_sha256,
         public_body_len,
         byte_exact_body_match,
@@ -1175,6 +1214,7 @@ fn verification_receipt(evaluation: &VerificationEvaluation) -> Value {
         "packet_sha256": evaluation.packet_sha256,
         "expected_notes_sha256": evaluation.expected_notes_sha256,
         "expected_notes_len": evaluation.expected_notes_len,
+        "public_tag_object_target": evaluation.public_tag_object_target,
         "public_body_sha256": evaluation.public_body_sha256,
         "public_body_len": evaluation.public_body_len,
         "byte_exact_body_match": evaluation.byte_exact_body_match,
@@ -1188,6 +1228,7 @@ fn verification_receipt(evaluation: &VerificationEvaluation) -> Value {
         "non_claims": [
             "verification is not editorial approval",
             "verification validates the local admission receipt's internal consistency but does not authenticate its producer",
+            "release targetCommitish is release metadata consistency evidence, while the post-publication tag object readback is the target identity control",
             "verification does not prove assets, registry publication, marketplace publication, or installability",
             "a failed public verification is evidence for a corrective-release decision, not automatic rollback authority"
         ]
@@ -1632,6 +1673,12 @@ mod tests {
         .to_string()
     }
 
+    fn write_tag_object_fixture(root: &Path, target: &str) -> PathBuf {
+        let path = root.join("tag-object.sha");
+        write_test_file(&path, format!("{target}\n").as_bytes());
+        path
+    }
+
     fn write_valid_admission_fixture(
         name: &str,
         version: &str,
@@ -1891,7 +1938,8 @@ mod tests {
         let mock_published_body = mock_published_body_result.unwrap_or_default();
         assert_eq!(mock_published_body, notes);
         write_test_file(&release_path, release_json(&mock_published_body).as_bytes());
-        let verification = evaluate_verification(&admission_path, &release_path);
+        let tag_object_path = write_tag_object_fixture(&root, CANDIDATE);
+        let verification = evaluate_verification(&admission_path, &release_path, &tag_object_path);
         assert!(
             verification.violations.is_empty(),
             "{:?}",
@@ -1900,6 +1948,57 @@ mod tests {
         let receipt = verification_receipt(&verification);
         assert_eq!(receipt["status"], "verified");
         assert_eq!(receipt["byte_exact_body_match"], true);
+    }
+
+    #[test]
+    fn verifier_rejects_missing_or_substituted_post_publication_tag_object() {
+        let notes = positive_notes();
+        let (admission_path, _admitted_path) = write_valid_admission_fixture(
+            "notes-verify-tag-object-input",
+            VERSION,
+            TAG,
+            false,
+            &notes,
+        );
+        let root = crate::tests::temp_dir("notes-verify-tag-object-substitution");
+        let release_path = root.join("release.json");
+        write_test_file(&release_path, release_json(&notes).as_bytes());
+        let substituted_tag_object =
+            write_tag_object_fixture(&root, "9999999999999999999999999999999999999999");
+        let verification =
+            evaluate_verification(&admission_path, &release_path, &substituted_tag_object);
+        assert!(
+            verification
+                .violations
+                .iter()
+                .any(|violation| violation.contains("tag object target differs")),
+            "tag-object substitution must fail even when release metadata matches: {:?}",
+            verification.violations
+        );
+
+        let missing_tag_object = root.join("missing-tag-object.sha");
+        let missing = evaluate_verification(&admission_path, &release_path, &missing_tag_object);
+        assert!(
+            missing
+                .violations
+                .iter()
+                .any(|violation| violation.contains("tag object readback is absent or unreadable")),
+            "missing tag-object proof must fail closed: {:?}",
+            missing.violations
+        );
+
+        let malformed_root = crate::tests::temp_dir("notes-verify-tag-object-malformed");
+        let malformed_tag_object = write_tag_object_fixture(&malformed_root, "not-a-commit-sha");
+        let malformed =
+            evaluate_verification(&admission_path, &release_path, &malformed_tag_object);
+        assert!(
+            malformed
+                .violations
+                .iter()
+                .any(|violation| violation.contains("is not a full lowercase commit SHA")),
+            "malformed tag-object proof must fail closed: {:?}",
+            malformed.violations
+        );
     }
 
     #[test]
@@ -1956,7 +2055,9 @@ mod tests {
             let root = crate::tests::temp_dir(&format!("notes-verify-{name}"));
             let release_path = root.join("release.json");
             write_test_file(&release_path, release_json.as_bytes());
-            let verification = evaluate_verification(&admission_path, &release_path);
+            let tag_object_path = write_tag_object_fixture(&root, CANDIDATE);
+            let verification =
+                evaluate_verification(&admission_path, &release_path, &tag_object_path);
             assert!(
                 verification
                     .violations
@@ -2007,7 +2108,8 @@ mod tests {
             &release_path,
             release_json(&notes).replace(CANDIDATE, "main").as_bytes(),
         );
-        let verification = evaluate_verification(&admission_path, &release_path);
+        let tag_object_path = write_tag_object_fixture(&root, CANDIDATE);
+        let verification = evaluate_verification(&admission_path, &release_path, &tag_object_path);
         assert!(
             verification
                 .violations
@@ -2102,7 +2204,8 @@ mod tests {
         let root = crate::tests::temp_dir("notes-semantically-substituted-copy-release");
         let release_path = root.join("release.json");
         write_test_file(&release_path, release_json(whitespace).as_bytes());
-        let verification = evaluate_verification(&admission_path, &release_path);
+        let tag_object_path = write_tag_object_fixture(&root, CANDIDATE);
+        let verification = evaluate_verification(&admission_path, &release_path, &tag_object_path);
         assert!(
             verification
                 .violations
@@ -2279,7 +2382,8 @@ mod tests {
         let root = crate::tests::temp_dir("notes-verify-local-substitution-release");
         let release_path = root.join("release.json");
         write_test_file(&release_path, release_json(&notes).as_bytes());
-        let verification = evaluate_verification(&admission_path, &release_path);
+        let tag_object_path = write_tag_object_fixture(&root, CANDIDATE);
+        let verification = evaluate_verification(&admission_path, &release_path, &tag_object_path);
         assert!(
             verification
                 .violations

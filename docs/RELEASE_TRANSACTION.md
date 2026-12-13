@@ -601,9 +601,12 @@ before invoking the existing `gh release create` transport with
 `--notes-file -`, passing the exact validated bytes on standard input so a
 post-validation path replacement cannot substitute them. The create step
 requires the already pushed tag with `--verify-tag` and passes the authorized
-candidate SHA as `--target` so GitHub cannot default the Release target metadata
-to another ref; release creation is not the tagging authority. Admission is
-machine validation, not a replacement for editorial review.
+candidate SHA as `--target` for Release metadata consistency. Because `--target`
+does not retarget an existing tag, that metadata is not the target-identity
+proof; the verifier independently compares the post-publication tag-object
+readback with the authorized candidate. Release creation is not the tagging
+authority. Admission is machine validation, not a replacement for editorial
+review.
 
 ```bash
 set -euo pipefail
@@ -659,7 +662,14 @@ assert_live_pin_guard
 
 ```bash
 set -euo pipefail
-# [READ-ONLY] repo=source/public; verify the public GitHub Release body before next channel
+# [READ-ONLY] repo=source/public; verify the public GitHub Release body and tag target before next channel
+if gh api --hostname github.com "repos/EffortlessMetrics/ripr/git/ref/tags/v${VERSION}" --jq .object.sha > "$PACKET_ROOT/github-tag-object-after-release.sha" 2> "$PACKET_ROOT/github-tag-object-readback.stderr"; then
+  rm -f "$PACKET_ROOT/github-tag-object-readback.status"
+else
+  tag_readback_status="$?"
+  printf '%s\n' "$tag_readback_status" > "$PACKET_ROOT/github-tag-object-readback.status"
+  rm -f "$PACKET_ROOT/github-tag-object-after-release.sha"
+fi
 if gh release view "v${VERSION}" --repo github.com/EffortlessMetrics/ripr --json tagName,targetCommitish,isDraft,isPrerelease,body > "$PACKET_ROOT/github-release-receipt.json" 2> "$PACKET_ROOT/github-release-readback.stderr"; then
   rm -f "$PACKET_ROOT/github-release-readback.status"
 else
@@ -670,17 +680,19 @@ fi
 (cd "$SOURCE_ROOT" && cargo xtask github-release-notes verify \
   --admission "$ADMISSION_RECEIPT" \
   --release-json "$PACKET_ROOT/github-release-receipt.json" \
+  --tag-object "$PACKET_ROOT/github-tag-object-after-release.sha" \
   --receipt "$GITHUB_RELEASE_VERIFICATION_RECEIPT")
-jq -e '.schema == "ripr.github_release_notes_verification.v1" and .status == "verified" and .byte_exact_body_match == true and (.violations | length) == 0' "$GITHUB_RELEASE_VERIFICATION_RECEIPT" >/dev/null
+jq -e --arg head "$SOURCE_RELEASE_HEAD" '.schema == "ripr.github_release_notes_verification.v1" and .status == "verified" and .byte_exact_body_match == true and .public_tag_object_target == $head and (.violations | length) == 0' "$GITHUB_RELEASE_VERIFICATION_RECEIPT" >/dev/null
 ```
 
-A failed, missing, or malformed body readback is a post-publication verification
-failure and publication hold even when the tag or assets exist. A readback
-transport failure retains its exit status and stderr, then the verifier records
-the missing public proof in its own failure receipt. Stop later channels, retain
-both receipts and the public state, and obtain a corrective-release decision
-through #1470. Do not automatically edit the public Release body, retarget the
-tag, retry an irreversible mutation, or manufacture a rollback.
+A failed, missing, or malformed body or tag-object readback is a
+post-publication verification failure and publication hold even when the tag or
+assets exist. A readback transport failure retains its exit status and stderr,
+then the verifier records the missing public proof in its own failure receipt.
+Stop later channels, retain the receipts and the public state, and obtain a
+corrective-release decision through #1470. Do not automatically edit the public
+Release body, retarget the tag, retry an irreversible mutation, or manufacture a
+rollback.
 
 The tag push can also start the push-triggered server build/attestation
 workflow before the GitHub Release exists. Its upload job is dispatch-only so

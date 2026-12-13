@@ -68,14 +68,16 @@ not in the public release body.
       exact validated bytes on standard input, never a mutable working file or
       path that could be replaced after validation. `--verify-tag` requires
       the already pushed candidate-bound tag, and `--target` passes the
-      authorized candidate SHA so GitHub cannot default the Release target
-      metadata to another ref; release creation is not the tagging authority.
+      authorized candidate SHA for Release metadata consistency. That metadata
+      is not target-identity proof because it does not retarget an existing
+      tag; release creation is not the tagging authority.
 - [ ] After publication, `cargo xtask github-release-notes verify` compares
       GitHub's actual API `body`, `tagName`, `targetCommitish`, draft state,
-      and prerelease state against the admitted copy before later channels.
-      A missing, empty, truncated, or mismatched public body is a publication
-      hold requiring a corrective-release decision, not an automatic edit or
-      rollback.
+      prerelease state, and post-publication tag-object target against the
+      admitted copy and authorized candidate before later channels. A missing,
+      empty, truncated, or mismatched public body or tag target is a
+      publication hold requiring a corrective-release decision, not an
+      automatic edit or rollback.
 
 ## VS Marketplace and Open VSX
 
