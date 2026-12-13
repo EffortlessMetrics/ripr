@@ -659,13 +659,21 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
     options.insert(Options::ENABLE_TASKLISTS);
     options.insert(Options::ENABLE_GFM);
     let mut heading_text = None;
+    let mut footnote_depth = 0usize;
     for event in Parser::new_ext(text, options) {
         match event {
-            Event::Start(Tag::Heading { .. }) => heading_text = Some(String::new()),
+            Event::Start(Tag::FootnoteDefinition(_)) => footnote_depth += 1,
+            Event::End(TagEnd::FootnoteDefinition) => {
+                footnote_depth = footnote_depth.saturating_sub(1);
+            }
+            Event::Start(Tag::Heading { .. }) if footnote_depth == 0 => {
+                heading_text = Some(String::new());
+            }
             Event::End(TagEnd::Heading(_))
-                if heading_text
-                    .take()
-                    .is_some_and(|heading| markdown_text_binds_version(&heading, version, tag)) =>
+                if footnote_depth == 0
+                    && heading_text.take().is_some_and(|heading| {
+                        markdown_text_binds_version(&heading, version, tag)
+                    }) =>
             {
                 return true;
             }
@@ -2105,6 +2113,7 @@ mod tests {
             "# ripr v0.10.0\n\n| Version | Compatibility |\n| --- | --- |\n| v0.11.0 | supported |\n---\n",
             "<!-- # v0.11.0 -->\n# ripr v0.10.0\n",
             "<div>\n# v0.11.0\n</div>\n# ripr v0.10.0\n",
+            "# ripr v0.10.0\n\n[^hidden]: # ripr v0.11.0\n",
         ] {
             assert!(
                 !markdown_heading_binds_version(rejected, VERSION, TAG),
