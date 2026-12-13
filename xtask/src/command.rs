@@ -1281,7 +1281,7 @@ pub(crate) fn command_catalog() -> Vec<CommandCatalogEntry> {
             "one GitHub Release creation through the existing gh transport",
             true,
             false,
-            "Revalidates the admitted notes copy and release identity immediately before one explicitly invoked GitHub Release creation; it never edits, retargets, or retries a release.",
+            "Revalidates the admitted notes copy and release identity immediately before one explicitly invoked GitHub Release creation, passing the exact bytes through `--notes-file -`; it never edits, retargets, or retries a release.",
         ),
         command_entry(
             "github-release-notes verify --admission <admission.json> --release-json <github-release.json> --receipt <verification.json>",

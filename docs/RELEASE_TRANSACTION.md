@@ -595,11 +595,12 @@ resolves the candidate SHA/tree in the exact source checkout, requires the
 notes to carry a Markdown heading naming the authorized version or tag,
 rejects absent, empty/whitespace-only, unresolved-placeholder,
 wrong-version/ref, stale, or candidate-mismatched notes, and copies the
-accepted bytes once to `ADMITTED_RELEASE_NOTES`. Only that immutable copy may
-be passed to the source-owned create step, which revalidates its digest and
-release identity immediately before invoking the existing `gh release create
---notes-file` transport. Admission is machine validation, not a replacement
-for editorial review.
+accepted bytes once to `ADMITTED_RELEASE_NOTES`. The source-owned create step
+revalidates that copy's digest, semantics, and release identity immediately
+before invoking the existing `gh release create` transport with
+`--notes-file -`, passing the exact validated bytes on standard input so a
+post-validation path replacement cannot substitute them. Admission is machine
+validation, not a replacement for editorial review.
 
 ```bash
 set -euo pipefail

@@ -2,9 +2,10 @@
 //!
 //! This command family is a fail-closed controller boundary. Admission produces
 //! a byte-exact immutable copy and receipt before any remote mutation; creation
-//! revalidates that copy before invoking the runbook's existing GitHub
-//! transport; the verifier compares the public GitHub readback with those
-//! authorized bytes and records failure as a publication hold. It never edits,
+//! revalidates that copy and passes its bytes through `--notes-file -` so a
+//! post-validation path replacement cannot substitute them; the verifier
+//! compares the public GitHub readback with those authorized bytes and records
+//! failure as a publication hold. It never edits,
 //! deletes, retargets, or retries a GitHub Release.
 
 use std::collections::BTreeMap;
@@ -15,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::reports::release_server::sha256_bytes;
-use crate::run::{capture_process_output, run_owned};
+use crate::run::{capture_process_output, run_owned_with_stdin};
 
 const AUTHORITY_SCHEMA: &str = "ripr.github_release_notes_authority.v1";
 const ADMISSION_SCHEMA: &str = "ripr.github_release_notes_admission.v1";
@@ -123,7 +124,9 @@ fn create_github_release_notes(args: &[String]) -> Result<(), String> {
         return Err("GitHub repository contains a control character".to_string());
     }
     let readback = read_admission_receipt(&admission);
-    create_github_release_with_runner(&readback, &repository, |args| run_owned("gh", args))?;
+    create_github_release_with_runner(&readback, &repository, |args, notes| {
+        run_owned_with_stdin("gh", args, notes)
+    })?;
     eprintln!(
         "created GitHub Release through the admitted-notes transport; verify the public readback before continuing distribution"
     );
@@ -133,7 +136,7 @@ fn create_github_release_notes(args: &[String]) -> Result<(), String> {
 fn create_github_release_with_runner(
     readback: &AdmissionReadback,
     repository: &str,
-    mut create: impl FnMut(&[String]) -> Result<(), String>,
+    mut create: impl FnMut(&[String], &[u8]) -> Result<(), String>,
 ) -> Result<(), String> {
     if repository != RELEASE_REPOSITORY {
         return Err(format!(
@@ -161,13 +164,10 @@ fn create_github_release_with_runner(
     let prerelease = readback
         .prerelease
         .ok_or_else(|| "admission receipt is missing its prerelease bit".to_string())?;
-    let admitted_notes_path = readback
-        .admitted_notes_path
-        .as_deref()
-        .ok_or_else(|| "admission receipt is missing its admitted notes path".to_string())?;
-    if readback.notes_text.is_none() {
-        return Err("admitted release notes are unavailable or not UTF-8".to_string());
-    }
+    let notes_text = readback
+        .notes_text
+        .as_ref()
+        .ok_or_else(|| "admitted release notes are unavailable or not UTF-8".to_string())?;
 
     let mut create_args = vec![
         "release".to_string(),
@@ -180,12 +180,12 @@ fn create_github_release_with_runner(
         "--title".to_string(),
         format!("ripr {version}"),
         "--notes-file".to_string(),
-        admitted_notes_path.to_string(),
+        "-".to_string(),
     ];
     if prerelease {
         create_args.push("--prerelease".to_string());
     }
-    create(&create_args).map_err(|error| {
+    create(&create_args, notes_text.as_bytes()).map_err(|error| {
         format!(
             "GitHub Release creation failed before returning success; transport failure timing is not proof that no remote mutation occurred, so do not retry blindly or mutate again before inspecting the public tag/release state and obtaining the existing corrective-release decision: {error}"
         )
@@ -476,6 +476,11 @@ fn validate_authority(
                 "release-notes authority lacks a non-empty {label} packet entry"
             ));
         }
+        if values.iter().any(|entry| !non_whitespace_entry(entry)) {
+            violations.push(format!(
+                "release-notes authority {label} packet contains an empty or whitespace-only entry"
+            ));
+        }
         if values.iter().any(|entry| contains_placeholder(entry)) {
             violations.push(format!(
                 "release-notes authority {label} packet contains an unresolved placeholder"
@@ -566,6 +571,27 @@ fn contains_placeholder(text: &str) -> bool {
         "lorem ipsum",
     ] {
         if lower.contains(exact) {
+            return true;
+        }
+    }
+    let compact = lower
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect::<String>();
+    for compact_exact in [
+        "<version>",
+        "{version}",
+        "{{version}}",
+        "${version}",
+        "%version%",
+        "<tag>",
+        "{tag}",
+        "{{tag}}",
+        "<insertreleasenotes>",
+        "insertreleasenotes",
+        "releasenotesgohere",
+    ] {
+        if compact.contains(compact_exact) {
             return true;
         }
     }
@@ -1276,6 +1302,7 @@ mod tests {
         let whitespace = "  \n\t".to_string();
         let placeholder = good.replace("Compatibility", "TODO Compatibility");
         let unresolved_template = good.replace("0.11.0", "<version>");
+        let unresolved_spaced_template = good.replace("0.11.0", "{{ version }}");
         let wrong_version = good.replace("0.11.0", "0.10.0");
         let suffixed_version = good.replace("0.11.0", "0.11.0-hotfix");
         let improperly_formatted_heading = good.replacen("# ripr", "#ripr", 1);
@@ -1296,6 +1323,12 @@ mod tests {
                 "unresolved-template",
                 unresolved_template.clone(),
                 authority_json(&sha256_bytes(unresolved_template.as_bytes())),
+                "unresolved placeholder",
+            ),
+            (
+                "unresolved-spaced-template",
+                unresolved_spaced_template.clone(),
+                authority_json(&sha256_bytes(unresolved_spaced_template.as_bytes())),
                 "unresolved placeholder",
             ),
             (
@@ -1447,6 +1480,20 @@ mod tests {
                 .any(|violation| violation.contains("non-empty compatibility"))
         );
 
+        let mut packet: Value = test_json_value(&authority_json(&digest));
+        packet["compatibility"] = serde_json::json!(["Existing inputs remain supported.", " \n\t"]);
+        let (evaluation, _) = evaluate_positive_or_negative(
+            "notes-admission-whitespace-compatibility-entry",
+            good.as_bytes(),
+            &packet.to_string(),
+        );
+        assert!(
+            evaluation
+                .violations
+                .iter()
+                .any(|violation| violation.contains("whitespace-only entry"))
+        );
+
         let (authority_path, packet_path, notes_path, _receipt, admitted) = admission_fixture(
             "notes-admission-tree-mismatch",
             good.as_bytes(),
@@ -1514,7 +1561,7 @@ mod tests {
     #[test]
     fn create_invokes_transport_with_exact_admitted_copy_and_identity() {
         let notes = positive_notes();
-        let (admission_path, admitted_path) = write_valid_admission_fixture(
+        let (admission_path, _admitted_path) = write_valid_admission_fixture(
             "notes-create-positive-input",
             VERSION,
             TAG,
@@ -1524,10 +1571,13 @@ mod tests {
         let readback = read_admission_receipt(&admission_path);
         assert!(readback.violations.is_empty(), "{:?}", readback.violations);
         let mut transport_args = None;
-        let result = create_github_release_with_runner(&readback, RELEASE_REPOSITORY, |args| {
-            transport_args = Some(args.to_vec());
-            Ok(())
-        });
+        let mut transport_input = None;
+        let result =
+            create_github_release_with_runner(&readback, RELEASE_REPOSITORY, |args, input| {
+                transport_args = Some(args.to_vec());
+                transport_input = Some(input.to_vec());
+                Ok(())
+            });
         assert!(
             result.is_ok(),
             "valid admission should reach mock transport"
@@ -1547,15 +1597,11 @@ mod tests {
             .position(|argument| argument == "--notes-file");
         assert!(notes_flag.is_some(), "missing notes-file argument");
         let notes_flag = notes_flag.unwrap_or(0);
-        let expected_notes_path = normalize_path(&admitted_path);
         assert_eq!(
-            transport_args.get(notes_flag + 1),
-            Some(&expected_notes_path)
+            transport_args.get(notes_flag + 1).map(String::as_str),
+            Some("-")
         );
-        let mock_published_body = transport_args
-            .get(notes_flag + 1)
-            .and_then(|path| fs::read_to_string(path).ok());
-        assert_eq!(mock_published_body, Some(notes));
+        assert_eq!(transport_input, Some(notes.into_bytes()));
     }
 
     #[test]
@@ -1570,10 +1616,11 @@ mod tests {
         );
         let rc_readback = read_admission_receipt(&rc_admission_path);
         let mut transport_args = None;
-        let result = create_github_release_with_runner(&rc_readback, RELEASE_REPOSITORY, |args| {
-            transport_args = Some(args.to_vec());
-            Ok(())
-        });
+        let result =
+            create_github_release_with_runner(&rc_readback, RELEASE_REPOSITORY, |args, _input| {
+                transport_args = Some(args.to_vec());
+                Ok(())
+            });
         assert!(result.is_ok(), "valid prerelease admission should create");
         assert!(
             transport_args
@@ -1596,10 +1643,11 @@ mod tests {
         );
         let readback = read_admission_receipt(&admission_path);
         let mut transport_attempted = false;
-        let result = create_github_release_with_runner(&readback, RELEASE_REPOSITORY, |_args| {
-            transport_attempted = true;
-            Ok(())
-        });
+        let result =
+            create_github_release_with_runner(&readback, RELEASE_REPOSITORY, |_args, _input| {
+                transport_attempted = true;
+                Ok(())
+            });
         assert!(result.is_err(), "mutated copy must refuse creation");
         assert!(
             !transport_attempted,
@@ -1614,11 +1662,14 @@ mod tests {
             &notes,
         );
         let valid_readback = read_admission_receipt(&valid_admission_path);
-        let result =
-            create_github_release_with_runner(&valid_readback, "example/not-ripr", |_args| {
+        let result = create_github_release_with_runner(
+            &valid_readback,
+            "example/not-ripr",
+            |_args, _input| {
                 transport_attempted = true;
                 Ok(())
-            });
+            },
+        );
         assert!(result.is_err(), "wrong repository must refuse creation");
         assert!(!transport_attempted, "wrong repository must not mutate");
     }
@@ -1844,7 +1895,7 @@ mod tests {
         );
         let mut transport_attempted = false;
         let create_result =
-            create_github_release_with_runner(&readback, RELEASE_REPOSITORY, |_| {
+            create_github_release_with_runner(&readback, RELEASE_REPOSITORY, |_args, _input| {
                 transport_attempted = true;
                 Ok(())
             });

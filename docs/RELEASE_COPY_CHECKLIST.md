@@ -64,8 +64,9 @@ not in the public release body.
       retry.
 - [ ] `cargo xtask github-release-notes create` revalidates the immutable
       admitted copy named in the admission receipt immediately before invoking
-      the existing `gh release create --notes-file` transport, never a mutable
-      working file that could be replaced after review.
+      the existing `gh release create` transport. `--notes-file -` passes the
+      exact validated bytes on standard input, never a mutable working file or
+      path that could be replaced after validation.
 - [ ] After publication, `cargo xtask github-release-notes verify` compares
       GitHub's actual API `body`, `tagName`, `targetCommitish`, draft state,
       and prerelease state against the admitted copy before later channels.
