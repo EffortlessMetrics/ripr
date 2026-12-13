@@ -124,7 +124,7 @@ fn create_github_release_notes(args: &[String]) -> Result<(), String> {
         return Err("GitHub repository contains a control character".to_string());
     }
     let readback = read_admission_receipt(&admission);
-    create_github_release_with_runner(&readback, &repository, |args, notes| {
+    create_github_release_with_runner(&readback, &repository, remote_tag_target, |args, notes| {
         run_owned_with_stdin("gh", args, notes)
     })?;
     eprintln!(
@@ -136,6 +136,7 @@ fn create_github_release_notes(args: &[String]) -> Result<(), String> {
 fn create_github_release_with_runner(
     readback: &AdmissionReadback,
     repository: &str,
+    mut remote_tag_target: impl FnMut(&str, &str) -> Result<String, String>,
     mut create: impl FnMut(&[String], &[u8]) -> Result<(), String>,
 ) -> Result<(), String> {
     if repository != RELEASE_REPOSITORY {
@@ -168,6 +169,16 @@ fn create_github_release_with_runner(
         .notes_text
         .as_ref()
         .ok_or_else(|| "admitted release notes are unavailable or not UTF-8".to_string())?;
+    let remote_target = remote_tag_target(repository, tag).map_err(|error| {
+        format!(
+            "refusing GitHub Release creation before remote mutation because the exact existing tag target cannot be verified: {error}"
+        )
+    })?;
+    if remote_target != target {
+        return Err(format!(
+            "refusing GitHub Release creation before remote mutation because existing tag `{tag}` targets `{remote_target}`, not authorized candidate `{target}`; repair the tag through the existing release authority instead of substituting a release target"
+        ));
+    }
 
     let mut create_args = vec![
         "release".to_string(),
@@ -190,6 +201,30 @@ fn create_github_release_with_runner(
             "GitHub Release creation failed before returning success; transport failure timing is not proof that no remote mutation occurred, so do not retry blindly or mutate again before inspecting the public tag/release state and obtaining the existing corrective-release decision: {error}"
         )
     })
+}
+
+fn remote_tag_target(repository: &str, tag: &str) -> Result<String, String> {
+    let args = vec![
+        "api".to_string(),
+        format!("repos/{repository}/git/ref/tags/{tag}"),
+        "--jq".to_string(),
+        ".object.sha".to_string(),
+    ];
+    let output = capture_process_output("gh", &args, &[]).map_err(|error| {
+        format!(
+            "remote tag `{tag}` is missing or unreadable: {}",
+            error.message
+        )
+    })?;
+    let output = String::from_utf8(output)
+        .map_err(|error| format!("remote tag target is not UTF-8: {error}"))?;
+    let target = output.trim();
+    if !valid_hex_digest(target, 40) {
+        return Err(format!(
+            "remote tag target `{target}` is not a full lowercase commit SHA"
+        ));
+    }
+    Ok(target.to_string())
 }
 
 fn verify_github_release_notes(args: &[String]) -> Result<(), String> {
@@ -1215,6 +1250,10 @@ mod tests {
         Ok(TREE.to_string())
     }
 
+    fn remote_target_ok(_repository: &str, _tag: &str) -> Result<String, String> {
+        Ok(CANDIDATE.to_string())
+    }
+
     fn admission_fixture(
         name: &str,
         notes: &[u8],
@@ -1570,17 +1609,29 @@ mod tests {
         );
         let readback = read_admission_receipt(&admission_path);
         assert!(readback.violations.is_empty(), "{:?}", readback.violations);
+        let mut remote_probe = None;
         let mut transport_args = None;
         let mut transport_input = None;
-        let result =
-            create_github_release_with_runner(&readback, RELEASE_REPOSITORY, |args, input| {
+        let result = create_github_release_with_runner(
+            &readback,
+            RELEASE_REPOSITORY,
+            |repository, tag| {
+                remote_probe = Some((repository.to_string(), tag.to_string()));
+                remote_target_ok(repository, tag)
+            },
+            |args, input| {
                 transport_args = Some(args.to_vec());
                 transport_input = Some(input.to_vec());
                 Ok(())
-            });
+            },
+        );
         assert!(
             result.is_ok(),
             "valid admission should reach mock transport"
+        );
+        assert_eq!(
+            remote_probe,
+            Some((RELEASE_REPOSITORY.to_string(), TAG.to_string()))
         );
         assert!(transport_args.is_some(), "mock transport did not run");
         let transport_args = transport_args.unwrap_or_else(Vec::new);
@@ -1605,6 +1656,62 @@ mod tests {
     }
 
     #[test]
+    fn create_refuses_missing_or_substituted_remote_tag_before_transport() {
+        let notes = positive_notes();
+        let (admission_path, _admitted_path) = write_valid_admission_fixture(
+            "notes-create-remote-tag-input",
+            VERSION,
+            TAG,
+            false,
+            &notes,
+        );
+        let readback = read_admission_receipt(&admission_path);
+        assert!(readback.violations.is_empty(), "{:?}", readback.violations);
+
+        let mut transport_attempted = false;
+        let missing = create_github_release_with_runner(
+            &readback,
+            RELEASE_REPOSITORY,
+            |_repository, _tag| Err("tag missing".to_string()),
+            |_args, _input| {
+                transport_attempted = true;
+                Ok(())
+            },
+        );
+        assert!(missing.is_err(), "missing tag must refuse creation");
+        assert!(
+            missing
+                .err()
+                .unwrap_or_default()
+                .contains("exact existing tag target cannot be verified"),
+            "missing-tag error must name the failed preflight"
+        );
+        assert!(!transport_attempted, "missing tag must not mutate");
+
+        let substituted = create_github_release_with_runner(
+            &readback,
+            RELEASE_REPOSITORY,
+            |_repository, _tag| Ok("9999999999999999999999999999999999999999".to_string()),
+            |_args, _input| {
+                transport_attempted = true;
+                Ok(())
+            },
+        );
+        assert!(
+            substituted.is_err(),
+            "substituted tag target must refuse creation"
+        );
+        assert!(
+            substituted
+                .err()
+                .unwrap_or_default()
+                .contains("not authorized candidate"),
+            "substitution error must name the authorized candidate mismatch"
+        );
+        assert!(!transport_attempted, "substituted tag must not mutate");
+    }
+
+    #[test]
     fn create_marks_prerelease_and_refuses_invalid_copy_before_transport() {
         let rc_notes = "# ripr v0.11.0-rc.1\n\nRelease-candidate notes with documented compatibility boundaries.\n";
         let (rc_admission_path, _rc_admitted_path) = write_valid_admission_fixture(
@@ -1616,11 +1723,15 @@ mod tests {
         );
         let rc_readback = read_admission_receipt(&rc_admission_path);
         let mut transport_args = None;
-        let result =
-            create_github_release_with_runner(&rc_readback, RELEASE_REPOSITORY, |args, _input| {
+        let result = create_github_release_with_runner(
+            &rc_readback,
+            RELEASE_REPOSITORY,
+            remote_target_ok,
+            |args, _input| {
                 transport_args = Some(args.to_vec());
                 Ok(())
-            });
+            },
+        );
         assert!(result.is_ok(), "valid prerelease admission should create");
         assert!(
             transport_args
@@ -1643,11 +1754,15 @@ mod tests {
         );
         let readback = read_admission_receipt(&admission_path);
         let mut transport_attempted = false;
-        let result =
-            create_github_release_with_runner(&readback, RELEASE_REPOSITORY, |_args, _input| {
+        let result = create_github_release_with_runner(
+            &readback,
+            RELEASE_REPOSITORY,
+            remote_target_ok,
+            |_args, _input| {
                 transport_attempted = true;
                 Ok(())
-            });
+            },
+        );
         assert!(result.is_err(), "mutated copy must refuse creation");
         assert!(
             !transport_attempted,
@@ -1665,6 +1780,7 @@ mod tests {
         let result = create_github_release_with_runner(
             &valid_readback,
             "example/not-ripr",
+            remote_target_ok,
             |_args, _input| {
                 transport_attempted = true;
                 Ok(())
@@ -1894,11 +2010,15 @@ mod tests {
             readback.violations
         );
         let mut transport_attempted = false;
-        let create_result =
-            create_github_release_with_runner(&readback, RELEASE_REPOSITORY, |_args, _input| {
+        let create_result = create_github_release_with_runner(
+            &readback,
+            RELEASE_REPOSITORY,
+            remote_target_ok,
+            |_args, _input| {
                 transport_attempted = true;
                 Ok(())
-            });
+            },
+        );
         assert!(create_result.is_err(), "whitespace copy must not create");
         assert!(
             !transport_attempted,
