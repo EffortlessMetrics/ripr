@@ -67,8 +67,9 @@ not in the public release body.
       the existing `gh release create` transport. `--notes-file -` passes the
       exact validated bytes on standard input, never a mutable working file or
       path that could be replaced after validation. `--verify-tag` requires
-      the already pushed candidate-bound tag; the release step never
-      auto-creates or substitutes tagging.
+      the already pushed candidate-bound tag, and `--target` passes the
+      authorized candidate SHA so GitHub cannot default the Release target
+      metadata to another ref; release creation is not the tagging authority.
 - [ ] After publication, `cargo xtask github-release-notes verify` compares
       GitHub's actual API `body`, `tagName`, `targetCommitish`, draft state,
       and prerelease state against the admitted copy before later channels.

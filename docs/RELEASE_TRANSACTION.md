@@ -600,9 +600,10 @@ revalidates that copy's digest, semantics, and release identity immediately
 before invoking the existing `gh release create` transport with
 `--notes-file -`, passing the exact validated bytes on standard input so a
 post-validation path replacement cannot substitute them. The create step
-requires the already pushed tag with `--verify-tag`; it never auto-creates or
-substitutes release tagging. Admission is machine validation, not a
-replacement for editorial review.
+requires the already pushed tag with `--verify-tag` and passes the authorized
+candidate SHA as `--target` so GitHub cannot default the Release target metadata
+to another ref; release creation is not the tagging authority. Admission is
+machine validation, not a replacement for editorial review.
 
 ```bash
 set -euo pipefail
