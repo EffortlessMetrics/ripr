@@ -142,9 +142,10 @@ Once the exact published non-draft release already exists, the legacy stable
 asset upload behavior (including `--clobber` for its validated asset set) is
 unchanged. The workflow upload job runs only for explicit `workflow_dispatch`
 execution: a tag push may still build and attest subjects, but it cannot create
-or upload to a missing or draft Release. The workflow itself proves only that
-the exact published non-draft Release exists; the authorized runbook orders the
-explicit dispatch after byte-exact public body verification.
+or upload to a missing or draft Release. Before upload, the dispatch ref must
+also be the exact `v<version>` tag selected for upload. The workflow itself
+proves only that the exact published non-draft Release exists; the authorized
+runbook orders the explicit dispatch after byte-exact public body verification.
 Exact RC event authority, validated subjects and publication transport remain
 #1631/#1644/#1646 work. Do not use the publication workflow as qualification
 proof.
