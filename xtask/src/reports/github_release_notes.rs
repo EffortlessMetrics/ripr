@@ -709,7 +709,7 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
     let mut excluded_container_depth = 0usize;
     let mut strikethrough_depth = 0usize;
     let mut image_depth = 0usize;
-    let mut suppressed_html_tags: Vec<String> = Vec::new();
+    let mut suppressed_html_stack: Vec<String> = Vec::new();
     for event in Parser::new_ext(text, options) {
         match event {
             Event::Start(Tag::FootnoteDefinition(_)) => footnote_depth += 1,
@@ -734,7 +734,7 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                     .is_some_and(|heading| markdown_text_binds_version(&heading, version, tag));
             }
             Event::Start(Tag::Image { .. })
-                if title_text.is_some() && suppressed_html_tags.is_empty() =>
+                if title_text.is_some() && suppressed_html_stack.is_empty() =>
             {
                 if image_depth == 0
                     && let Some(heading) = title_text.as_mut()
@@ -744,12 +744,12 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                 image_depth += 1;
             }
             Event::End(TagEnd::Image)
-                if title_text.is_some() && suppressed_html_tags.is_empty() =>
+                if title_text.is_some() && suppressed_html_stack.is_empty() =>
             {
                 image_depth = image_depth.saturating_sub(1);
             }
             Event::Start(Tag::Strikethrough)
-                if title_text.is_some() && image_depth == 0 && suppressed_html_tags.is_empty() =>
+                if title_text.is_some() && image_depth == 0 && suppressed_html_stack.is_empty() =>
             {
                 if let Some(heading) = title_text.as_mut() {
                     heading.push(' ');
@@ -757,7 +757,7 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                 strikethrough_depth += 1;
             }
             Event::End(TagEnd::Strikethrough)
-                if title_text.is_some() && image_depth == 0 && suppressed_html_tags.is_empty() =>
+                if title_text.is_some() && image_depth == 0 && suppressed_html_stack.is_empty() =>
             {
                 strikethrough_depth = strikethrough_depth.saturating_sub(1);
             }
@@ -767,25 +767,28 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                 let suppressed_container = inline_html_is_suppressed_container(&html_fragment);
                 let mut active_html = false;
                 if closing {
-                    if suppressed_html_tags
+                    if suppressed_html_stack
                         .last()
                         .is_some_and(|open| open.eq_ignore_ascii_case(tag_name))
                     {
-                        suppressed_html_tags.pop();
-                    } else if suppressed_html_tags.is_empty() {
+                        suppressed_html_stack.pop();
+                    } else if suppressed_html_stack.is_empty() {
                         active_html = true;
                     }
+                } else if !suppressed_html_stack.is_empty() {
+                    if inline_html_opens_container(&html_fragment) {
+                        suppressed_html_stack.push(tag_name.to_ascii_lowercase());
+                    }
                 } else if suppressed_container {
-                    if suppressed_html_tags.is_empty()
-                        && inline_html_is_field_boundary(&html_fragment)
+                    if inline_html_is_field_boundary(&html_fragment)
                         && let Some(heading) = title_text.as_mut()
                     {
                         heading.push(' ');
                     }
-                    if !inline_html_suppressed_container_self_closes(&html_fragment) {
-                        suppressed_html_tags.push(tag_name.to_ascii_lowercase());
+                    if inline_html_opens_container(&html_fragment) {
+                        suppressed_html_stack.push(tag_name.to_ascii_lowercase());
                     }
-                } else if suppressed_html_tags.is_empty() {
+                } else {
                     active_html = true;
                 }
                 if active_html {
@@ -808,7 +811,7 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                 }
             }
             Event::FootnoteReference(_) | Event::TaskListMarker(_)
-                if title_text.is_some() && image_depth == 0 && suppressed_html_tags.is_empty() =>
+                if title_text.is_some() && image_depth == 0 && suppressed_html_stack.is_empty() =>
             {
                 if let Some(heading) = title_text.as_mut() {
                     heading.push(' ');
@@ -816,7 +819,7 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
             }
             Event::Text(text_fragment) | Event::Code(text_fragment) => {
                 if image_depth == 0
-                    && suppressed_html_tags.is_empty()
+                    && suppressed_html_stack.is_empty()
                     && let Some(heading) = title_text.as_mut()
                 {
                     push_heading_text(heading, &text_fragment, strikethrough_depth > 0);
@@ -824,7 +827,7 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
             }
             Event::SoftBreak | Event::HardBreak => {
                 if image_depth == 0
-                    && suppressed_html_tags.is_empty()
+                    && suppressed_html_stack.is_empty()
                     && let Some(heading) = title_text.as_mut()
                 {
                     heading.push(' ');
@@ -887,6 +890,27 @@ fn inline_html_is_field_boundary(fragment: &str) -> bool {
     ]
     .iter()
     .any(|boundary| name.eq_ignore_ascii_case(boundary))
+}
+
+fn inline_html_is_element_tag(fragment: &str) -> bool {
+    let tag = fragment.trim_start();
+    let name_index = if tag.starts_with("</") {
+        2
+    } else if tag.starts_with('<') {
+        1
+    } else {
+        return false;
+    };
+    tag.as_bytes()
+        .get(name_index)
+        .is_some_and(|byte| byte.is_ascii_alphabetic())
+}
+
+fn inline_html_opens_container(fragment: &str) -> bool {
+    inline_html_is_element_tag(fragment)
+        && !fragment.trim_start().starts_with("</")
+        && !inline_html_is_void_element_name(inline_html_tag_name(fragment))
+        && !inline_html_suppressed_container_self_closes(fragment)
 }
 
 fn inline_html_is_suppressed_container(fragment: &str) -> bool {
@@ -2957,6 +2981,7 @@ mod tests {
             "# ripr <progress>v0.11.0</progress>v0.10.0\n\nBody.\n",
             "# ripr <span hidden>v0.11.0</span>v0.10.0\n\nBody.\n",
             "# ripr <span style=\"display:none\">v0.11.0</span>v0.10.0\n\nBody.\n",
+            "# ripr <span hidden><span></span>v0.11.0</span>v0.10.0\n\nBody.\n",
             "# ripr v0.11.[^note]0\n\nBody.\n\n[^note]: editorial note\n",
             "> # ripr v0.11.0\n\n# ripr v0.10.0\n",
             "- # ripr v0.11.0\n\n# ripr v0.10.0\n",
