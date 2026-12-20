@@ -697,6 +697,14 @@ fn contains_word(lower: &str, word: &str) -> bool {
     })
 }
 
+const INLINE_OBJECT_MARKER: char = '\u{e000}';
+const INLINE_OBJECT_MARKER_SUBSTITUTE: char = '\u{e001}';
+
+struct InlineHtmlFrame {
+    name: String,
+    text_start: usize,
+}
+
 fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
@@ -710,6 +718,8 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
     let mut strikethrough_depth = 0usize;
     let mut image_depth = 0usize;
     let mut suppressed_html_stack: Vec<String> = Vec::new();
+    let mut markdown_inline_frames: Vec<usize> = Vec::new();
+    let mut html_inline_frames: Vec<InlineHtmlFrame> = Vec::new();
     for event in Parser::new_ext(text, options) {
         match event {
             Event::Start(Tag::FootnoteDefinition(_)) => footnote_depth += 1,
@@ -739,7 +749,7 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                 if image_depth == 0
                     && let Some(heading) = title_text.as_mut()
                 {
-                    heading.push(' ');
+                    heading.push(INLINE_OBJECT_MARKER);
                 }
                 image_depth += 1;
             }
@@ -747,31 +757,29 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                 if title_text.is_some() && suppressed_html_stack.is_empty() =>
             {
                 image_depth = image_depth.saturating_sub(1);
-                if image_depth == 0
-                    && let Some(heading) = title_text.as_mut()
-                {
-                    heading.push(' ');
-                }
             }
             Event::Start(Tag::Emphasis | Tag::Strong | Tag::Link { .. })
                 if title_text.is_some() && image_depth == 0 && suppressed_html_stack.is_empty() =>
             {
                 if let Some(heading) = title_text.as_mut() {
-                    heading.push(' ');
+                    markdown_inline_frames.push(heading.len());
                 }
             }
             Event::End(TagEnd::Emphasis | TagEnd::Strong | TagEnd::Link)
                 if title_text.is_some() && image_depth == 0 && suppressed_html_stack.is_empty() =>
             {
-                if let Some(heading) = title_text.as_mut() {
-                    heading.push(' ');
+                if let (Some(text_start), Some(heading)) =
+                    (markdown_inline_frames.pop(), title_text.as_mut())
+                    && heading.len() == text_start
+                {
+                    heading.push(INLINE_OBJECT_MARKER);
                 }
             }
             Event::Start(Tag::Strikethrough)
                 if title_text.is_some() && image_depth == 0 && suppressed_html_stack.is_empty() =>
             {
                 if let Some(heading) = title_text.as_mut() {
-                    heading.push(' ');
+                    heading.push(INLINE_OBJECT_MARKER);
                 }
                 strikethrough_depth += 1;
             }
@@ -779,18 +787,13 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                 if title_text.is_some() && image_depth == 0 && suppressed_html_stack.is_empty() =>
             {
                 strikethrough_depth = strikethrough_depth.saturating_sub(1);
-                if let Some(heading) = title_text.as_mut() {
-                    heading.push(' ');
-                }
             }
             Event::InlineHtml(html_fragment) if title_text.is_some() && image_depth == 0 => {
-                if let Some(heading) = title_text.as_mut() {
-                    heading.push(' ');
-                }
                 let tag_name = inline_html_tag_name(&html_fragment);
                 let closing = html_fragment.trim_start().starts_with("</");
+                let element_tag = inline_html_is_element_tag(&html_fragment);
                 let suppressed_container = inline_html_is_suppressed_container(&html_fragment);
-                let mut active_html = false;
+                let struck_delta = html_struck_tag_delta(&html_fragment);
                 if closing {
                     if suppressed_html_stack
                         .last()
@@ -798,29 +801,54 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                     {
                         suppressed_html_stack.pop();
                     } else if suppressed_html_stack.is_empty() {
-                        active_html = true;
+                        if struck_delta == -1 {
+                            strikethrough_depth = strikethrough_depth.saturating_sub(1);
+                        } else if let Some(heading) = title_text.as_mut()
+                            && !close_html_inline_frame(&mut html_inline_frames, tag_name, heading)
+                        {
+                            heading.push(INLINE_OBJECT_MARKER);
+                        }
                     }
-                } else if !suppressed_html_stack.is_empty() || suppressed_container {
+                } else if !suppressed_html_stack.is_empty() {
                     if inline_html_opens_container(&html_fragment) {
                         suppressed_html_stack.push(tag_name.to_ascii_lowercase());
                     }
-                } else {
-                    active_html = true;
-                }
-                if active_html {
-                    let struck_delta = html_struck_tag_delta(&html_fragment);
-                    match struck_delta {
-                        1 => strikethrough_depth += 1,
-                        -1 => strikethrough_depth = strikethrough_depth.saturating_sub(1),
-                        _ => {}
+                } else if suppressed_container {
+                    if let Some(heading) = title_text.as_mut() {
+                        heading.push(INLINE_OBJECT_MARKER);
                     }
+                    if inline_html_opens_container(&html_fragment) {
+                        suppressed_html_stack.push(tag_name.to_ascii_lowercase());
+                    }
+                } else if !element_tag {
+                    if let Some(heading) = title_text.as_mut() {
+                        heading.push(INLINE_OBJECT_MARKER);
+                    }
+                } else if tag_name.eq_ignore_ascii_case("br") {
+                    if let Some(heading) = title_text.as_mut() {
+                        heading.push(' ');
+                    }
+                } else if struck_delta == 1 {
+                    if let Some(heading) = title_text.as_mut() {
+                        heading.push(INLINE_OBJECT_MARKER);
+                    }
+                    strikethrough_depth += 1;
+                } else if inline_html_is_void_element_name(tag_name) {
+                    if let Some(heading) = title_text.as_mut() {
+                        heading.push(INLINE_OBJECT_MARKER);
+                    }
+                } else if let Some(heading) = title_text.as_mut() {
+                    html_inline_frames.push(InlineHtmlFrame {
+                        name: tag_name.to_ascii_lowercase(),
+                        text_start: heading.len(),
+                    });
                 }
             }
             Event::FootnoteReference(_) | Event::TaskListMarker(_)
                 if title_text.is_some() && image_depth == 0 && suppressed_html_stack.is_empty() =>
             {
                 if let Some(heading) = title_text.as_mut() {
-                    heading.push(' ');
+                    heading.push(INLINE_OBJECT_MARKER);
                 }
             }
             Event::Text(text_fragment) => {
@@ -836,9 +864,7 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                     && suppressed_html_stack.is_empty()
                     && let Some(heading) = title_text.as_mut()
                 {
-                    heading.push(' ');
                     push_heading_text(heading, &code_fragment, strikethrough_depth > 0);
-                    heading.push(' ');
                 }
             }
             Event::SoftBreak | Event::HardBreak => {
@@ -855,13 +881,39 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
     false
 }
 
+fn close_html_inline_frame(
+    frames: &mut Vec<InlineHtmlFrame>,
+    tag_name: &str,
+    heading: &mut String,
+) -> bool {
+    if !frames
+        .last()
+        .is_some_and(|frame| frame.name.eq_ignore_ascii_case(tag_name))
+    {
+        return false;
+    }
+    if let Some(frame) = frames.pop()
+        && heading.len() == frame.text_start
+    {
+        heading.push(INLINE_OBJECT_MARKER);
+    }
+    true
+}
+
 fn push_heading_text(heading: &mut String, text: &str, struck: bool) {
-    if !struck {
+    if struck {
+        return;
+    }
+    if !text.contains(INLINE_OBJECT_MARKER) {
         heading.push_str(text);
         return;
     }
-    for character in text.chars().filter(|character| character.is_whitespace()) {
-        heading.push(character);
+    for character in text.chars() {
+        if character == INLINE_OBJECT_MARKER {
+            heading.push(INLINE_OBJECT_MARKER_SUBSTITUTE);
+        } else {
+            heading.push(character);
+        }
     }
 }
 
@@ -877,10 +929,11 @@ fn markdown_text_binds_version(text: &str, version: &str, tag: &str) -> bool {
 
 fn trim_title_token(token: &str) -> &str {
     token.trim_matches(|character| {
-        matches!(
-            character,
-            '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | ':' | '"' | '\'' | '`' | '*' | '_'
-        )
+        character == INLINE_OBJECT_MARKER
+            || matches!(
+                character,
+                '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | ':' | '"' | '\'' | '`' | '*' | '_'
+            )
     })
 }
 
@@ -1834,6 +1887,8 @@ mod tests {
             "# ripr <span title=\"tooltip hidden \">v0.10.0</span> (upgrade to v0.11.0)\n\nCompatibility notes.\n".to_string();
         let inline_markup_spliced_version =
             "# ripr v0.11.<!-- splice -->0\n\nCompatibility notes.\n".to_string();
+        let bold_prerelease_suffixed_version =
+            "# ripr **v0.11.0**-rc.1\n\nCompatibility notes.\n".to_string();
         let suffixed_version = good.replace("0.11.0", "0.11.0-hotfix");
         let improperly_formatted_heading = good.replacen("# ripr", "#ripr", 1);
         for (name, notes, authority, expected) in [
@@ -1939,6 +1994,12 @@ mod tests {
                 "inline-markup-spliced-version",
                 inline_markup_spliced_version.clone(),
                 authority_json(&sha256_bytes(inline_markup_spliced_version.as_bytes())),
+                "Markdown heading",
+            ),
+            (
+                "bold-prerelease-suffixed-version",
+                bold_prerelease_suffixed_version.clone(),
+                authority_json(&sha256_bytes(bold_prerelease_suffixed_version.as_bytes())),
                 "Markdown heading",
             ),
             (
@@ -3023,12 +3084,15 @@ mod tests {
             "# ripr v0.11.0 (upgrade from v0.10.0)\n\nBody.\n",
             "# ripr ~~v0.10.0~~ v0.11.0\n\nBody.\n",
             "# ripr <del>v0.10.0</del> v0.11.0\n\nBody.\n",
-            "# ripr v0.11.0<del>x </del>(upgrade from v0.10.0)\n\nBody.\n",
+            "# ripr v0.11.0<del>x</del> (upgrade from v0.10.0)\n\nBody.\n",
             "# ripr v0.11.0 ![upgrade badge](badge.png)\n\nBody.\n",
             "# ripr v0.11.0![upgrade badge](badge.png)\n\nBody.\n",
             "# ripr <span title=\"tooltip hidden \">v0.11.0</span>\n\nBody.\n",
             "# ripr <span>v0.11.0</span>\n\nBody.\n",
             "# ripr [v0.11.0](https://example.com)\n\nBody.\n",
+            "# ripr v0.11.**0**\n\nBody.\n",
+            "# ripr v0.11.`0`\n\nBody.\n",
+            "# ripr v0.11.0<br>\n\nBody.\n",
             "# ripr v0.11.0\n\n## Upgrading to v0.10.0\n\nBody.\n",
         ] {
             assert!(
@@ -3069,8 +3133,9 @@ mod tests {
             "# ripr v0.11.<!-- splice -->0\n\nBody.\n",
             "# ripr v0.11.<span></span>0\n\nBody.\n",
             "# ripr v0.11.[](https://example.com)0\n\nBody.\n",
-            "# ripr v0.11.**0**\n\nBody.\n",
-            "# ripr v0.11.`0`\n\nBody.\n",
+            "# ripr **v0.11.0**-rc.1\n\nBody.\n",
+            "# ripr v0.11.0![badge](badge.png)-rc.1\n\nBody.\n",
+            "# ripr v0.11.0~~x~~-rc.1\n\nBody.\n",
             "# ripr v0.11.[^note]0\n\nBody.\n\n[^note]: editorial note\n",
             "> # ripr v0.11.0\n\n# ripr v0.10.0\n",
             "- # ripr v0.11.0\n\n# ripr v0.10.0\n",
