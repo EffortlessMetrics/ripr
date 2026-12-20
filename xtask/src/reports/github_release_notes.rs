@@ -745,16 +745,12 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                 }
             }
             Event::Text(text_fragment) | Event::Code(text_fragment) => {
-                if strikethrough_depth == 0
-                    && let Some(heading) = title_text.as_mut()
-                {
-                    heading.push_str(&text_fragment);
+                if let Some(heading) = title_text.as_mut() {
+                    push_heading_text(heading, &text_fragment, strikethrough_depth > 0);
                 }
             }
             Event::SoftBreak | Event::HardBreak => {
-                if strikethrough_depth == 0
-                    && let Some(heading) = title_text.as_mut()
-                {
+                if let Some(heading) = title_text.as_mut() {
                     heading.push(' ');
                 }
             }
@@ -762,6 +758,16 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
         }
     }
     false
+}
+
+fn push_heading_text(heading: &mut String, text: &str, struck: bool) {
+    if !struck {
+        heading.push_str(text);
+        return;
+    }
+    for character in text.chars().filter(|character| character.is_whitespace()) {
+        heading.push(character);
+    }
 }
 
 fn markdown_text_binds_version(text: &str, version: &str, tag: &str) -> bool {
@@ -2707,6 +2713,7 @@ mod tests {
             "# ripr v0.11.0 (upgrade from v0.10.0)\n\nBody.\n",
             "# ripr ~~v0.10.0~~ v0.11.0\n\nBody.\n",
             "# ripr <del>v0.10.0</del> v0.11.0\n\nBody.\n",
+            "# ripr v0.11.0<del>x </del>(upgrade from v0.10.0)\n\nBody.\n",
             "# ripr v0.11.0\n\n## Upgrading to v0.10.0\n\nBody.\n",
         ] {
             assert!(
@@ -2727,6 +2734,7 @@ mod tests {
             "# ripr v0.10.0 ~~v0.11.0~~\n\nBody.\n",
             "# ripr ~~v0.11.0~~\n\nBody.\n",
             "# ripr <del>v0.11.0</del>\n\nBody.\n",
+            "# ripr v0.11.<del>x </del>0\n\nBody.\n",
             "> # ripr v0.11.0\n\n# ripr v0.10.0\n",
             "- # ripr v0.11.0\n\n# ripr v0.10.0\n",
             "<!-- # v0.11.0 -->\n# ripr v0.10.0\n",
