@@ -342,27 +342,27 @@ fn validate_github_actions_release_ref(version: &str) -> Result<(), String> {
     validate_release_ref_context(
         version,
         std::env::var("GITHUB_ACTIONS").ok().as_deref(),
-        std::env::var("GITHUB_REF_NAME").ok().as_deref(),
+        std::env::var("GITHUB_REF").ok().as_deref(),
     )
 }
 
 fn validate_release_ref_context(
     version: &str,
     github_actions: Option<&str>,
-    github_ref_name: Option<&str>,
+    github_ref: Option<&str>,
 ) -> Result<(), String> {
     if github_actions != Some("true") {
         return Ok(());
     }
-    let ref_name = github_ref_name
+    let github_ref = github_ref
         .filter(|value| !value.is_empty())
         .ok_or_else(|| {
-            "GitHub Actions release asset upload is missing GITHUB_REF_NAME and cannot bind the dispatch checkout to its release tag".to_string()
+            "GitHub Actions release asset upload is missing GITHUB_REF and cannot bind the dispatch checkout to its release tag".to_string()
         })?;
-    let expected = format!("v{version}");
-    if ref_name != expected {
+    let expected = format!("refs/tags/v{version}");
+    if github_ref != expected {
         return Err(format!(
-            "refusing release asset upload from GitHub Actions ref `{ref_name}`; dispatch must pin exact release tag `{expected}`"
+            "refusing release asset upload from GitHub Actions ref `{github_ref}`; dispatch must pin exact release tag `{expected}`"
         ));
     }
     Ok(())
@@ -1437,17 +1437,23 @@ mod upload_assets_tests {
     #[test]
     fn github_actions_upload_binds_dispatch_ref_to_exact_release_tag() {
         assert!(
-            validate_release_ref_context("0.11.0", Some("true"), Some("v0.11.0")).is_ok(),
+            validate_release_ref_context("0.11.0", Some("true"), Some("refs/tags/v0.11.0")).is_ok(),
             "matching tag-pinned dispatch"
         );
         assert!(
-            validate_release_ref_context("0.11.0", None, Some("main")).is_ok(),
+            validate_release_ref_context("0.11.0", None, Some("refs/heads/main")).is_ok(),
             "outside GitHub Actions the legacy uploader does not invent a dispatch ref"
         );
-        for ref_name in [None, Some(""), Some("main"), Some("v0.11.1")] {
+        for github_ref in [
+            None,
+            Some(""),
+            Some("refs/heads/v0.11.0"),
+            Some("refs/heads/main"),
+            Some("refs/tags/v0.11.1"),
+        ] {
             assert!(
-                validate_release_ref_context("0.11.0", Some("true"), ref_name).is_err(),
-                "GitHub Actions ref {ref_name:?} must not upload for v0.11.0"
+                validate_release_ref_context("0.11.0", Some("true"), github_ref).is_err(),
+                "GitHub Actions ref {github_ref:?} must not upload for v0.11.0"
             );
         }
     }
