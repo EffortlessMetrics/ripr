@@ -733,6 +733,11 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                     .is_some_and(|heading| markdown_text_binds_version(&heading, version, tag));
             }
             Event::Start(Tag::Image { .. }) if title_text.is_some() => {
+                if image_depth == 0
+                    && let Some(heading) = title_text.as_mut()
+                {
+                    heading.push(' ');
+                }
                 image_depth += 1;
             }
             Event::End(TagEnd::Image) if title_text.is_some() => {
@@ -749,6 +754,18 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                     1 => strikethrough_depth += 1,
                     -1 => strikethrough_depth = strikethrough_depth.saturating_sub(1),
                     _ => {}
+                }
+                if inline_html_is_field_boundary(&html_fragment)
+                    && let Some(heading) = title_text.as_mut()
+                {
+                    heading.push(' ');
+                }
+            }
+            Event::FootnoteReference(_) | Event::TaskListMarker(_)
+                if title_text.is_some() && image_depth == 0 =>
+            {
+                if let Some(heading) = title_text.as_mut() {
+                    heading.push(' ');
                 }
             }
             Event::Text(text_fragment) | Event::Code(text_fragment) => {
@@ -800,15 +817,37 @@ fn trim_title_token(token: &str) -> &str {
     })
 }
 
-fn html_struck_tag_delta(fragment: &str) -> i8 {
-    let tag = fragment.trim().to_ascii_lowercase();
-    let closing = tag.starts_with("</");
-    let inner = tag.trim_start_matches("</").trim_start_matches('<');
-    let name = inner
+fn inline_html_tag_name(fragment: &str) -> &str {
+    let tag = fragment.trim();
+    let inner = if let Some(closing) = tag.strip_prefix("</") {
+        closing
+    } else {
+        tag.strip_prefix('<').unwrap_or(tag)
+    };
+    inner
         .split(|character: char| character.is_whitespace() || character == '>' || character == '/')
         .next()
-        .unwrap_or_default();
-    if !matches!(name, "del" | "s" | "strike") {
+        .unwrap_or_default()
+}
+
+fn inline_html_is_field_boundary(fragment: &str) -> bool {
+    let name = inline_html_tag_name(fragment);
+    [
+        "img", "picture", "source", "video", "audio", "track", "svg", "canvas", "iframe", "object",
+        "embed", "input", "button", "select", "textarea", "meter", "progress", "math", "br", "hr",
+    ]
+    .iter()
+    .any(|boundary| name.eq_ignore_ascii_case(boundary))
+}
+
+fn html_struck_tag_delta(fragment: &str) -> i8 {
+    let tag = fragment.trim();
+    let closing = tag.starts_with("</");
+    let name = inline_html_tag_name(fragment);
+    if !["del", "s", "strike"]
+        .iter()
+        .any(|struck| name.eq_ignore_ascii_case(struck))
+    {
         return 0;
     }
     if closing {
@@ -1593,6 +1632,12 @@ mod tests {
             "# ripr ![v0.11.0](badge.png) v0.10.0\n\nCompatibility notes.\n".to_string();
         let alt_only_title_version =
             "# ripr ![v0.11.0](badge.png)\n\nCompatibility notes.\n".to_string();
+        let badge_spliced_title_version =
+            "# ripr v0.11.![badge](badge.png)0\n\nCompatibility notes.\n".to_string();
+        let html_image_spliced_title_version =
+            "# ripr v0.11.<img src=\"badge.png\">0\n\nCompatibility notes.\n".to_string();
+        let html_break_spliced_title_version =
+            "# ripr v0.11.<br>0\n\nCompatibility notes.\n".to_string();
         let suffixed_version = good.replace("0.11.0", "0.11.0-hotfix");
         let improperly_formatted_heading = good.replacen("# ripr", "#ripr", 1);
         for (name, notes, authority, expected) in [
@@ -1656,6 +1701,24 @@ mod tests {
                 "alt-only-title-version",
                 alt_only_title_version.clone(),
                 authority_json(&sha256_bytes(alt_only_title_version.as_bytes())),
+                "Markdown heading",
+            ),
+            (
+                "badge-spliced-title-version",
+                badge_spliced_title_version.clone(),
+                authority_json(&sha256_bytes(badge_spliced_title_version.as_bytes())),
+                "Markdown heading",
+            ),
+            (
+                "html-image-spliced-title-version",
+                html_image_spliced_title_version.clone(),
+                authority_json(&sha256_bytes(html_image_spliced_title_version.as_bytes())),
+                "Markdown heading",
+            ),
+            (
+                "html-break-spliced-title-version",
+                html_break_spliced_title_version.clone(),
+                authority_json(&sha256_bytes(html_break_spliced_title_version.as_bytes())),
                 "Markdown heading",
             ),
             (
@@ -2742,6 +2805,7 @@ mod tests {
             "# ripr <del>v0.10.0</del> v0.11.0\n\nBody.\n",
             "# ripr v0.11.0<del>x </del>(upgrade from v0.10.0)\n\nBody.\n",
             "# ripr v0.11.0 ![upgrade badge](badge.png)\n\nBody.\n",
+            "# ripr v0.11.0![upgrade badge](badge.png)\n\nBody.\n",
             "# ripr v0.11.0\n\n## Upgrading to v0.10.0\n\nBody.\n",
         ] {
             assert!(
@@ -2765,6 +2829,11 @@ mod tests {
             "# ripr v0.11.<del>x </del>0\n\nBody.\n",
             "# ripr ![v0.11.0](badge.png) v0.10.0\n\nBody.\n",
             "# ripr ![v0.11.0](badge.png)\n\nBody.\n",
+            "# ripr v0.11.![badge](badge.png)0\n\nBody.\n",
+            "# ripr v0.11.<img src=\"badge.png\">0\n\nBody.\n",
+            "# ripr v0.11.<br>0\n\nBody.\n",
+            "# ripr v0.11.<svg viewBox=\"0 0 1 1\"></svg>0\n\nBody.\n",
+            "# ripr v0.11.[^note]0\n\nBody.\n\n[^note]: editorial note\n",
             "> # ripr v0.11.0\n\n# ripr v0.10.0\n",
             "- # ripr v0.11.0\n\n# ripr v0.10.0\n",
             "<!-- # v0.11.0 -->\n# ripr v0.10.0\n",

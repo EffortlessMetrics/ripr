@@ -594,7 +594,9 @@ The source-owned admission step verifies the retained packet bytes and digest,
 resolves the candidate SHA/tree in the exact source checkout, requires the
 notes to bind the first active whitespace-delimited field containing a digit
 in the release-title Markdown heading to the authorized version or tag
-(incidental, struck-through, or image-alt later mentions do not count),
+(incidental, struck-through, or image-alt later mentions do not count;
+non-text inline objects such as images, embedded HTML, footnote references,
+and hard breaks delimit fields rather than joining adjacent text fragments),
 rejects absent, empty/whitespace-only, unresolved-placeholder,
 wrong-version/ref, stale, or candidate-mismatched notes, and copies the
 accepted bytes once to `ADMITTED_RELEASE_NOTES` through no-clobber output
