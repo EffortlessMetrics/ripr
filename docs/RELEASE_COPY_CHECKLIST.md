@@ -62,7 +62,8 @@ not in the public release body.
       Markdown heading to the authorized version or tag; incidental,
       struck-through, or image-alt later mentions do not count. Non-text
       inline objects (images, embedded HTML, footnote references, hard breaks)
-      delimit fields instead of joining adjacent text fragments. Absent,
+      and inactive struck-through regions delimit fields instead of joining
+      adjacent text fragments. Absent,
       empty/whitespace-only, unresolved-placeholder, wrong-version/ref,
       stale-digest, or candidate-mismatched input is a pre-publication stop,
       not a publish retry.

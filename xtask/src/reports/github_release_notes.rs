@@ -744,14 +744,23 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                 image_depth = image_depth.saturating_sub(1);
             }
             Event::Start(Tag::Strikethrough) if title_text.is_some() && image_depth == 0 => {
+                if let Some(heading) = title_text.as_mut() {
+                    heading.push(' ');
+                }
                 strikethrough_depth += 1;
             }
             Event::End(TagEnd::Strikethrough) if title_text.is_some() && image_depth == 0 => {
                 strikethrough_depth = strikethrough_depth.saturating_sub(1);
             }
             Event::InlineHtml(html_fragment) if title_text.is_some() && image_depth == 0 => {
-                match html_struck_tag_delta(&html_fragment) {
-                    1 => strikethrough_depth += 1,
+                let struck_delta = html_struck_tag_delta(&html_fragment);
+                match struck_delta {
+                    1 => {
+                        if let Some(heading) = title_text.as_mut() {
+                            heading.push(' ');
+                        }
+                        strikethrough_depth += 1;
+                    }
                     -1 => strikethrough_depth = strikethrough_depth.saturating_sub(1),
                     _ => {}
                 }
@@ -1638,6 +1647,8 @@ mod tests {
             "# ripr v0.11.<img src=\"badge.png\">0\n\nCompatibility notes.\n".to_string();
         let html_break_spliced_title_version =
             "# ripr v0.11.<br>0\n\nCompatibility notes.\n".to_string();
+        let struck_spliced_title_version =
+            "# ripr v0.11.~~x~~0\n\nCompatibility notes.\n".to_string();
         let suffixed_version = good.replace("0.11.0", "0.11.0-hotfix");
         let improperly_formatted_heading = good.replacen("# ripr", "#ripr", 1);
         for (name, notes, authority, expected) in [
@@ -1719,6 +1730,12 @@ mod tests {
                 "html-break-spliced-title-version",
                 html_break_spliced_title_version.clone(),
                 authority_json(&sha256_bytes(html_break_spliced_title_version.as_bytes())),
+                "Markdown heading",
+            ),
+            (
+                "struck-spliced-title-version",
+                struck_spliced_title_version.clone(),
+                authority_json(&sha256_bytes(struck_spliced_title_version.as_bytes())),
                 "Markdown heading",
             ),
             (
@@ -2827,6 +2844,8 @@ mod tests {
             "# ripr ~~v0.11.0~~\n\nBody.\n",
             "# ripr <del>v0.11.0</del>\n\nBody.\n",
             "# ripr v0.11.<del>x </del>0\n\nBody.\n",
+            "# ripr v0.11.~~x~~0\n\nBody.\n",
+            "# ripr v0.11.<del>x</del>0\n\nBody.\n",
             "# ripr ![v0.11.0](badge.png) v0.10.0\n\nBody.\n",
             "# ripr ![v0.11.0](badge.png)\n\nBody.\n",
             "# ripr v0.11.![badge](badge.png)0\n\nBody.\n",
