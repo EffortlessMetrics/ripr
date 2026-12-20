@@ -57,11 +57,17 @@ not in the public release body.
       prerelease state, `#1466`/`#1805` acceptance, and substantive
       shipped-product/compatibility/non-claims rows.
 - [ ] `cargo xtask github-release-notes admit` accepts the exact notes file
-      before `gh release create`. The body binds its release-title Markdown
-      heading to the authorized version or tag. Absent, empty/whitespace-only,
-      unresolved-placeholder, wrong-version/ref, stale-digest, or
-      candidate-mismatched input is a pre-publication stop, not a publish
-      retry.
+      before `gh release create`. The body binds the first active
+      whitespace-delimited field containing a digit in its release-title
+      Markdown heading to the authorized version or tag; incidental or
+      struck-through later mentions do not count. Absent,
+      empty/whitespace-only, unresolved-placeholder, wrong-version/ref,
+      stale-digest, or candidate-mismatched input is a pre-publication stop,
+      not a publish retry.
+- [ ] Admission receipt/copy output paths are fresh. If copy installation
+      succeeds but receipt installation fails, publication has not occurred;
+      preserve the evidence, do not replace either output, and retry admission
+      with fresh output paths.
 - [ ] `cargo xtask github-release-notes create` revalidates the immutable
       admitted copy named in the admission receipt immediately before invoking
       the existing `gh release create` transport. `--notes-file -` passes the

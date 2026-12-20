@@ -460,7 +460,7 @@ fn evaluate_admission(
                     }
                     if !markdown_heading_binds_version(&text, &authority.version, &authority.tag) {
                         violations.push(format!(
-                            "release notes must bind the release-title Markdown heading to `{}` or `{}`",
+                            "release notes must bind the first active whitespace field containing a digit in the release-title Markdown heading to `{}` or `{}`",
                             authority.version, authority.tag
                         ));
                     }
@@ -707,6 +707,7 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
     let mut title_text = None;
     let mut footnote_depth = 0usize;
     let mut excluded_container_depth = 0usize;
+    let mut strikethrough_depth = 0usize;
     for event in Parser::new_ext(text, options) {
         match event {
             Event::Start(Tag::FootnoteDefinition(_)) => footnote_depth += 1,
@@ -730,13 +731,30 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                 return title_text
                     .is_some_and(|heading| markdown_text_binds_version(&heading, version, tag));
             }
+            Event::Start(Tag::Strikethrough) if title_text.is_some() => {
+                strikethrough_depth += 1;
+            }
+            Event::End(TagEnd::Strikethrough) if title_text.is_some() => {
+                strikethrough_depth = strikethrough_depth.saturating_sub(1);
+            }
+            Event::InlineHtml(html_fragment) if title_text.is_some() => {
+                match html_struck_tag_delta(&html_fragment) {
+                    1 => strikethrough_depth += 1,
+                    -1 => strikethrough_depth = strikethrough_depth.saturating_sub(1),
+                    _ => {}
+                }
+            }
             Event::Text(text_fragment) | Event::Code(text_fragment) => {
-                if let Some(heading) = title_text.as_mut() {
+                if strikethrough_depth == 0
+                    && let Some(heading) = title_text.as_mut()
+                {
                     heading.push_str(&text_fragment);
                 }
             }
             Event::SoftBreak | Event::HardBreak => {
-                if let Some(heading) = title_text.as_mut() {
+                if strikethrough_depth == 0
+                    && let Some(heading) = title_text.as_mut()
+                {
                     heading.push(' ');
                 }
             }
@@ -747,28 +765,46 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
 }
 
 fn markdown_text_binds_version(text: &str, version: &str, tag: &str) -> bool {
-    !text.trim().is_empty()
-        && text.split_whitespace().any(|token| {
-            let token = token.trim_matches(|character| {
-                matches!(
-                    character,
-                    '(' | ')'
-                        | '['
-                        | ']'
-                        | '{'
-                        | '}'
-                        | ','
-                        | ';'
-                        | ':'
-                        | '"'
-                        | '\''
-                        | '`'
-                        | '*'
-                        | '_'
-                )
-            });
-            token == version || token == tag
-        })
+    for token in text.split_whitespace() {
+        let token = trim_title_token(token);
+        if title_token_contains_digit(token) {
+            return token == version || token == tag;
+        }
+    }
+    false
+}
+
+fn trim_title_token(token: &str) -> &str {
+    token.trim_matches(|character| {
+        matches!(
+            character,
+            '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | ':' | '"' | '\'' | '`' | '*' | '_'
+        )
+    })
+}
+
+fn html_struck_tag_delta(fragment: &str) -> i8 {
+    let tag = fragment.trim().to_ascii_lowercase();
+    let closing = tag.starts_with("</");
+    let inner = tag.trim_start_matches("</").trim_start_matches('<');
+    let name = inner
+        .split(|character: char| character.is_whitespace() || character == '>' || character == '/')
+        .next()
+        .unwrap_or_default();
+    if !matches!(name, "del" | "s" | "strike") {
+        return 0;
+    }
+    if closing {
+        -1
+    } else if tag.ends_with("/>") {
+        0
+    } else {
+        1
+    }
+}
+
+fn title_token_contains_digit(token: &str) -> bool {
+    token.chars().any(|character| character.is_ascii_digit())
 }
 
 fn read_utf8_file(path: &Path, label: &str) -> Result<String, String> {
@@ -818,6 +854,7 @@ fn write_admission_outputs(
             .as_ref()
             .ok_or_else(|| "admission has no UTF-8 notes to copy".to_string())?;
         let receipt_text = pretty_json(&receipt)?;
+        preflight_output_compatible(receipt_path, receipt_text.as_bytes(), "admission receipt")?;
         write_bytes_if_compatible(
             admitted_notes_path,
             notes.as_bytes(),
@@ -1067,7 +1104,7 @@ fn read_admission_receipt(admission_path: &Path) -> AdmissionReadback {
                                 && !markdown_heading_binds_version(&text, version, tag)
                             {
                                 violations.push(
-                                    "immutable admitted release-notes copy no longer binds its release-title Markdown heading to the receipt version or tag"
+                                    "immutable admitted release-notes copy no longer binds the first active whitespace field containing a digit in its release-title Markdown heading to the receipt version or tag"
                                         .to_string(),
                                 );
                             }
@@ -1274,6 +1311,17 @@ fn pretty_json(value: &Value) -> Result<String, String> {
 fn write_json_receipt(path: &Path, value: &Value) -> Result<(), String> {
     let text = pretty_json(value)?;
     write_bytes_if_compatible(path, text.as_bytes(), "JSON receipt")
+}
+
+fn preflight_output_compatible(path: &Path, bytes: &[u8], label: &str) -> Result<(), String> {
+    match fs::read(path) {
+        Ok(existing) if existing == bytes => Ok(()),
+        Ok(_) => Err(format!(
+            "refusing to replace existing {label}; use a fresh packet output"
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("cannot inspect existing {label}: {error}")),
+    }
 }
 
 fn verify_existing_output_compatible(path: &Path, bytes: &[u8], label: &str) -> Result<(), String> {
@@ -1520,6 +1568,10 @@ mod tests {
         let wrong_version = good.replace("0.11.0", "0.10.0");
         let wrong_title_compatibility_subheading =
             "# ripr v0.10.0\n\n## Upgrading to v0.11.0\n\nCompatibility notes.\n".to_string();
+        let incidental_title_version =
+            "# ripr v0.10.0 (upgrade to v0.11.0)\n\nCompatibility notes.\n".to_string();
+        let struck_title_version =
+            "# ripr v0.10.0 ~~v0.11.0~~\n\nCompatibility notes.\n".to_string();
         let suffixed_version = good.replace("0.11.0", "0.11.0-hotfix");
         let improperly_formatted_heading = good.replacen("# ripr", "#ripr", 1);
         for (name, notes, authority, expected) in [
@@ -1559,6 +1611,18 @@ mod tests {
                 authority_json(&sha256_bytes(
                     wrong_title_compatibility_subheading.as_bytes(),
                 )),
+                "Markdown heading",
+            ),
+            (
+                "incidental-title-version",
+                incidental_title_version.clone(),
+                authority_json(&sha256_bytes(incidental_title_version.as_bytes())),
+                "Markdown heading",
+            ),
+            (
+                "struck-title-version",
+                struck_title_version.clone(),
+                authority_json(&sha256_bytes(struck_title_version.as_bytes())),
                 "Markdown heading",
             ),
             (
@@ -2395,6 +2459,34 @@ mod tests {
     }
 
     #[test]
+    fn positive_admission_preflights_incompatible_receipt_before_copy_install() {
+        let notes = positive_notes();
+        let (mut evaluation, _unused_admitted) = evaluate_positive_or_negative(
+            "notes-admission-preflight-receipt-input",
+            notes.as_bytes(),
+            &authority_json(&sha256_bytes(notes.as_bytes())),
+        );
+        assert!(evaluation.violations.is_empty());
+        let output_root = crate::tests::temp_dir("notes-admission-preflight-receipt-output");
+        let receipt = output_root.join("admission.json");
+        let admitted = output_root.join("admitted.md");
+        evaluation.admitted_notes_path = admission_receipt_path(&admitted).unwrap_or_default();
+        write_test_file(&receipt, b"existing incompatible receipt\n");
+
+        let result = write_admission_outputs(&evaluation, &receipt, &admitted);
+        assert!(result.is_err(), "incompatible receipt must fail admission");
+        assert_eq!(
+            fs::read(&receipt).unwrap_or_default(),
+            b"existing incompatible receipt\n",
+            "preflight must preserve the existing receipt"
+        );
+        assert!(
+            !admitted.exists(),
+            "known receipt conflict must stop before installing an orphan notes copy"
+        );
+    }
+
+    #[test]
     fn concurrent_output_writers_do_not_replace_conflicting_bytes() {
         use std::sync::{Arc, Barrier};
 
@@ -2612,6 +2704,9 @@ mod tests {
             "# **ripr v0.11.0**\n\nBody.\n",
             "<!--\n```text\nhidden fence example without a closing fence\n-->\n# ripr v0.11.0\n\nBody.\n",
             "# ripr v0.11.0 <!-- editorial note -->\n\nBody.\n",
+            "# ripr v0.11.0 (upgrade from v0.10.0)\n\nBody.\n",
+            "# ripr ~~v0.10.0~~ v0.11.0\n\nBody.\n",
+            "# ripr <del>v0.10.0</del> v0.11.0\n\nBody.\n",
             "# ripr v0.11.0\n\n## Upgrading to v0.10.0\n\nBody.\n",
         ] {
             assert!(
@@ -2626,6 +2721,12 @@ mod tests {
             "- v0.11.0\n---\n",
             "# ripr v0.10.0\n\n| Version | Compatibility |\n| --- | --- |\n| v0.11.0 | supported |\n---\n",
             "# ripr v0.10.0\n\n## Upgrading to v0.11.0\n\nBody.\n",
+            "# ripr v0.10.0 (upgrade to v0.11.0)\n\nBody.\n",
+            "# ripr v0 (upgrade to v0.11.0)\n\nBody.\n",
+            "# ripr version-0.10.0 (upgrade to v0.11.0)\n\nBody.\n",
+            "# ripr v0.10.0 ~~v0.11.0~~\n\nBody.\n",
+            "# ripr ~~v0.11.0~~\n\nBody.\n",
+            "# ripr <del>v0.11.0</del>\n\nBody.\n",
             "> # ripr v0.11.0\n\n# ripr v0.10.0\n",
             "- # ripr v0.11.0\n\n# ripr v0.10.0\n",
             "<!-- # v0.11.0 -->\n# ripr v0.10.0\n",

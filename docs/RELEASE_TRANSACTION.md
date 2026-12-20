@@ -592,23 +592,33 @@ version:
 
 The source-owned admission step verifies the retained packet bytes and digest,
 resolves the candidate SHA/tree in the exact source checkout, requires the
-notes to bind the release-title Markdown heading to the authorized version or
-tag, rejects absent, empty/whitespace-only, unresolved-placeholder,
-wrong-version/ref, stale, or candidate-mismatched notes, and copies the
-accepted bytes once to `ADMITTED_RELEASE_NOTES` through no-clobber output
-installation (an identical rerun is idempotent; differing bytes are rejected
-rather than replaced, including for concurrent admissions). The source-owned
-create step revalidates that copy's digest, semantics, and release identity
-immediately before invoking the existing `gh release create` transport with
-`--notes-file -`, passing the exact validated bytes on standard input so a
-post-validation path replacement cannot substitute them. The create step
-requires the already pushed tag with `--verify-tag` and passes the authorized
-candidate SHA as `--target` for Release metadata consistency. Because `--target`
-does not retarget an existing tag, that metadata is not the target-identity
-proof; the verifier independently compares the post-publication tag-object
-readback with the authorized candidate. Release creation is not the tagging
-authority. Admission is machine validation, not a replacement for editorial
-review.
+notes to bind the first active whitespace-delimited field containing a digit
+in the release-title Markdown heading to the authorized version or tag
+(incidental or struck-through later mentions do not count), rejects absent,
+empty/whitespace-only, unresolved-placeholder, wrong-version/ref, stale, or
+candidate-mismatched notes, and copies the accepted bytes once to
+`ADMITTED_RELEASE_NOTES` through no-clobber output installation (an identical
+rerun is idempotent; differing bytes are rejected rather than replaced,
+including for concurrent admissions).
+The source-owned create step revalidates that copy's digest, semantics, and
+release identity immediately before invoking the existing `gh release create`
+transport with `--notes-file -`, passing the exact validated bytes on standard
+input so a post-validation path replacement cannot substitute them. The create
+step requires the already pushed tag with `--verify-tag` and passes the
+authorized candidate SHA as `--target` for Release metadata consistency.
+Because `--target` does not retarget an existing tag, that metadata is not the
+target-identity proof; the verifier independently compares the post-publication
+tag-object readback with the authorized candidate. Release creation is not the
+tagging authority. Admission is machine validation, not a replacement for
+editorial review.
+
+Use a fresh admission receipt/copy pair for each packet. Positive admission
+preflights an existing incompatible receipt before installing the notes copy.
+If the copy install succeeds but receipt installation then fails (for example
+because another admission won that path concurrently), no publication occurred:
+retain the evidence, do not replace either output, and retry with fresh output
+paths. Remove the orphan copy only after the transaction owner establishes that
+no concurrent admission owns it.
 
 ```bash
 set -euo pipefail
