@@ -747,6 +747,25 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                 if title_text.is_some() && suppressed_html_stack.is_empty() =>
             {
                 image_depth = image_depth.saturating_sub(1);
+                if image_depth == 0
+                    && let Some(heading) = title_text.as_mut()
+                {
+                    heading.push(' ');
+                }
+            }
+            Event::Start(Tag::Emphasis | Tag::Strong | Tag::Link { .. })
+                if title_text.is_some() && image_depth == 0 && suppressed_html_stack.is_empty() =>
+            {
+                if let Some(heading) = title_text.as_mut() {
+                    heading.push(' ');
+                }
+            }
+            Event::End(TagEnd::Emphasis | TagEnd::Strong | TagEnd::Link)
+                if title_text.is_some() && image_depth == 0 && suppressed_html_stack.is_empty() =>
+            {
+                if let Some(heading) = title_text.as_mut() {
+                    heading.push(' ');
+                }
             }
             Event::Start(Tag::Strikethrough)
                 if title_text.is_some() && image_depth == 0 && suppressed_html_stack.is_empty() =>
@@ -760,8 +779,14 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                 if title_text.is_some() && image_depth == 0 && suppressed_html_stack.is_empty() =>
             {
                 strikethrough_depth = strikethrough_depth.saturating_sub(1);
+                if let Some(heading) = title_text.as_mut() {
+                    heading.push(' ');
+                }
             }
             Event::InlineHtml(html_fragment) if title_text.is_some() && image_depth == 0 => {
+                if let Some(heading) = title_text.as_mut() {
+                    heading.push(' ');
+                }
                 let tag_name = inline_html_tag_name(&html_fragment);
                 let closing = html_fragment.trim_start().starts_with("</");
                 let suppressed_container = inline_html_is_suppressed_container(&html_fragment);
@@ -780,11 +805,6 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                         suppressed_html_stack.push(tag_name.to_ascii_lowercase());
                     }
                 } else if suppressed_container {
-                    if inline_html_is_field_boundary(&html_fragment)
-                        && let Some(heading) = title_text.as_mut()
-                    {
-                        heading.push(' ');
-                    }
                     if inline_html_opens_container(&html_fragment) {
                         suppressed_html_stack.push(tag_name.to_ascii_lowercase());
                     }
@@ -794,19 +814,9 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                 if active_html {
                     let struck_delta = html_struck_tag_delta(&html_fragment);
                     match struck_delta {
-                        1 => {
-                            if let Some(heading) = title_text.as_mut() {
-                                heading.push(' ');
-                            }
-                            strikethrough_depth += 1;
-                        }
+                        1 => strikethrough_depth += 1,
                         -1 => strikethrough_depth = strikethrough_depth.saturating_sub(1),
                         _ => {}
-                    }
-                    if inline_html_is_field_boundary(&html_fragment)
-                        && let Some(heading) = title_text.as_mut()
-                    {
-                        heading.push(' ');
                     }
                 }
             }
@@ -817,12 +827,22 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                     heading.push(' ');
                 }
             }
-            Event::Text(text_fragment) | Event::Code(text_fragment) => {
+            Event::Text(text_fragment) => {
                 if image_depth == 0
                     && suppressed_html_stack.is_empty()
                     && let Some(heading) = title_text.as_mut()
                 {
                     push_heading_text(heading, &text_fragment, strikethrough_depth > 0);
+                }
+            }
+            Event::Code(code_fragment) => {
+                if image_depth == 0
+                    && suppressed_html_stack.is_empty()
+                    && let Some(heading) = title_text.as_mut()
+                {
+                    heading.push(' ');
+                    push_heading_text(heading, &code_fragment, strikethrough_depth > 0);
+                    heading.push(' ');
                 }
             }
             Event::SoftBreak | Event::HardBreak => {
@@ -879,17 +899,6 @@ fn inline_html_tag_name(fragment: &str) -> &str {
         .split(|character: char| character.is_whitespace() || character == '>' || character == '/')
         .next()
         .unwrap_or_default()
-}
-
-fn inline_html_is_field_boundary(fragment: &str) -> bool {
-    let name = inline_html_tag_name(fragment);
-    [
-        "img", "picture", "source", "video", "audio", "track", "svg", "canvas", "iframe", "object",
-        "embed", "input", "button", "select", "textarea", "meter", "progress", "math", "br", "hr",
-        "applet", "frame",
-    ]
-    .iter()
-    .any(|boundary| name.eq_ignore_ascii_case(boundary))
 }
 
 fn inline_html_is_element_tag(fragment: &str) -> bool {
@@ -1827,6 +1836,8 @@ mod tests {
             "# ripr <svg><title>v0.11.0</title></svg>v0.10.0\n\nCompatibility notes.\n".to_string();
         let quoted_hidden_tooltip_version =
             "# ripr <span title=\"tooltip hidden \">v0.10.0</span> (upgrade to v0.11.0)\n\nCompatibility notes.\n".to_string();
+        let inline_markup_spliced_version =
+            "# ripr v0.11.<!-- splice -->0\n\nCompatibility notes.\n".to_string();
         let suffixed_version = good.replace("0.11.0", "0.11.0-hotfix");
         let improperly_formatted_heading = good.replacen("# ripr", "#ripr", 1);
         for (name, notes, authority, expected) in [
@@ -1926,6 +1937,12 @@ mod tests {
                 "quoted-hidden-tooltip-version",
                 quoted_hidden_tooltip_version.clone(),
                 authority_json(&sha256_bytes(quoted_hidden_tooltip_version.as_bytes())),
+                "Markdown heading",
+            ),
+            (
+                "inline-markup-spliced-version",
+                inline_markup_spliced_version.clone(),
+                authority_json(&sha256_bytes(inline_markup_spliced_version.as_bytes())),
                 "Markdown heading",
             ),
             (
@@ -3014,6 +3031,8 @@ mod tests {
             "# ripr v0.11.0 ![upgrade badge](badge.png)\n\nBody.\n",
             "# ripr v0.11.0![upgrade badge](badge.png)\n\nBody.\n",
             "# ripr <span title=\"tooltip hidden \">v0.11.0</span>\n\nBody.\n",
+            "# ripr <span>v0.11.0</span>\n\nBody.\n",
+            "# ripr [v0.11.0](https://example.com)\n\nBody.\n",
             "# ripr v0.11.0\n\n## Upgrading to v0.10.0\n\nBody.\n",
         ] {
             assert!(
@@ -3051,6 +3070,11 @@ mod tests {
             "# ripr <span style=\"display:none\">v0.11.0</span>v0.10.0\n\nBody.\n",
             "# ripr <span hidden><span></span>v0.11.0</span>v0.10.0\n\nBody.\n",
             "# ripr <span title=\"tooltip hidden \">v0.10.0</span> (upgrade to v0.11.0)\n\nBody.\n",
+            "# ripr v0.11.<!-- splice -->0\n\nBody.\n",
+            "# ripr v0.11.<span></span>0\n\nBody.\n",
+            "# ripr v0.11.[](https://example.com)0\n\nBody.\n",
+            "# ripr v0.11.**0**\n\nBody.\n",
+            "# ripr v0.11.`0`\n\nBody.\n",
             "# ripr v0.11.[^note]0\n\nBody.\n\n[^note]: editorial note\n",
             "> # ripr v0.11.0\n\n# ripr v0.10.0\n",
             "- # ripr v0.11.0\n\n# ripr v0.10.0\n",

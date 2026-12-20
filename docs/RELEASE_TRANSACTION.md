@@ -595,10 +595,12 @@ resolves the candidate SHA/tree in the exact source checkout, requires the
 notes to bind the first active whitespace-delimited field containing a digit
 in the release-title Markdown heading to the authorized version or tag
 (incidental, struck-through, or image-alt later mentions do not count;
-inactive struck-through regions and non-text inline objects such as images,
-embedded HTML, footnote references, and hard breaks delimit fields rather
-than joining adjacent text fragments; hidden or embedded HTML container
-contents are not active title text),
+inactive struck-through regions and inline markup or non-text object
+boundaries (links, formatting, code, images, embedded HTML or comments,
+footnote references, and hard breaks) delimit fields rather than joining
+adjacent text fragments, so the version field must be complete within one
+active inline text segment; hidden or embedded HTML container contents are
+not active title text),
 rejects absent, empty/whitespace-only, unresolved-placeholder,
 wrong-version/ref, stale, or candidate-mismatched notes, and copies the
 accepted bytes once to `ADMITTED_RELEASE_NOTES` through no-clobber output

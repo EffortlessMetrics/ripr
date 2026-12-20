@@ -60,11 +60,13 @@ not in the public release body.
       before `gh release create`. The body binds the first active
       whitespace-delimited field containing a digit in its release-title
       Markdown heading to the authorized version or tag; incidental,
-      struck-through, or image-alt later mentions do not count. Non-text
-      inline objects (images, embedded HTML, footnote references, hard breaks)
-      and inactive struck-through regions delimit fields instead of joining
-      adjacent text fragments; hidden or embedded HTML container contents
-      are not active title text. Absent,
+      struck-through, or image-alt later mentions do not count. Inline markup
+      or non-text object boundaries (links, formatting, code, images, embedded
+      HTML or comments, footnote references, hard breaks) and inactive
+      struck-through regions delimit fields instead of joining adjacent text
+      fragments, so the version field must be complete within one active inline
+      text segment; hidden or embedded HTML container contents are not active
+      title text. Absent,
       empty/whitespace-only, unresolved-placeholder, wrong-version/ref,
       stale-digest, or candidate-mismatched input is a pre-publication stop,
       not a publish retry.
