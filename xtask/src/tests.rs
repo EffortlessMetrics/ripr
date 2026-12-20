@@ -311,21 +311,6 @@ fn release_server_workflow_isolates_attestation_from_upload() -> Result<(), Stri
     if workflow.contains("release-upload-assets") != upload.contains("release-upload-assets") {
         return Err("release-upload-assets must appear only in the upload job".to_string());
     }
-    let binding_before_upload = match (
-        upload.find("Bind dispatch to exact release tag"),
-        upload.find("release-upload-assets"),
-    ) {
-        (Some(binding), Some(command)) => binding < command,
-        _ => false,
-    };
-    if !(binding_before_upload
-        && upload.contains("expected=\"v${RIPR_RELEASE_VERSION#v}\"")
-        && upload.contains("\"$GITHUB_REF_NAME\" != \"$expected\""))
-    {
-        return Err(
-            "upload must pin the dispatch checkout to the exact selected release tag".to_string(),
-        );
-    }
     // Attestation must be pinned by full SHA and verified for every file before upload.
     if !attest.contains("actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8")
         || !attest.contains("gh attestation verify")

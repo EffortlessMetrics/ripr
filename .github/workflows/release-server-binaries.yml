@@ -138,25 +138,14 @@ jobs:
     # alone; it holds no OIDC token. Upload is dispatch-only because a tag push
     # can precede release-notes admission and public body verification. The
     # xtask uploader never creates a Release; the intended exact published
-    # non-draft release must already exist or upload fails closed. Existence
-    # alone is not notes verification.
+    # non-draft release must already exist and the dispatch ref must be its
+    # exact tag, or upload fails closed. Existence alone is not notes verification.
     if: github.event_name == 'workflow_dispatch'
     needs: attest
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Bind dispatch to exact release tag
-        shell: bash
-        env:
-          RIPR_RELEASE_VERSION: ${{ github.event.inputs.version || github.ref_name }}
-        run: |
-          expected="v${RIPR_RELEASE_VERSION#v}"
-          if [ "$GITHUB_REF_NAME" != "$expected" ]; then
-            echo "refusing release asset upload from ref \`${GITHUB_REF_NAME}\`; dispatch must pin exact release tag \`${expected}\`" >&2
-            exit 1
-          fi
-
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false

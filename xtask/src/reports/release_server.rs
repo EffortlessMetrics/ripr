@@ -331,10 +331,41 @@ pub(crate) fn render_release_server_assembly(
 
 pub(crate) fn release_upload_assets(args: &[String]) -> Result<(), String> {
     let version = normalize_release_version(&required_release_arg(args, "version", "RAW_VERSION")?);
+    validate_github_actions_release_ref(&version)?;
     let paths = release_server_public_asset_paths(Path::new("dist"), &version)?;
     release_upload_assets_with_runner(&version, &paths, published_github_release_exists, |args| {
         run_owned("gh", args)
     })
+}
+
+fn validate_github_actions_release_ref(version: &str) -> Result<(), String> {
+    validate_release_ref_context(
+        version,
+        std::env::var("GITHUB_ACTIONS").ok().as_deref(),
+        std::env::var("GITHUB_REF_NAME").ok().as_deref(),
+    )
+}
+
+fn validate_release_ref_context(
+    version: &str,
+    github_actions: Option<&str>,
+    github_ref_name: Option<&str>,
+) -> Result<(), String> {
+    if github_actions != Some("true") {
+        return Ok(());
+    }
+    let ref_name = github_ref_name
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            "GitHub Actions release asset upload is missing GITHUB_REF_NAME and cannot bind the dispatch checkout to its release tag".to_string()
+        })?;
+    let expected = format!("v{version}");
+    if ref_name != expected {
+        return Err(format!(
+            "refusing release asset upload from GitHub Actions ref `{ref_name}`; dispatch must pin exact release tag `{expected}`"
+        ));
+    }
+    Ok(())
 }
 
 fn published_github_release_exists(tag: &str) -> Result<bool, String> {
@@ -1399,9 +1430,27 @@ pub(crate) fn read_trimmed(path: &Path) -> Result<String, String> {
 mod upload_assets_tests {
     use super::{
         exact_published_release_state, published_release_probe_args,
-        release_upload_assets_with_runner,
+        release_upload_assets_with_runner, validate_release_ref_context,
     };
     use std::path::PathBuf;
+
+    #[test]
+    fn github_actions_upload_binds_dispatch_ref_to_exact_release_tag() {
+        assert!(
+            validate_release_ref_context("0.11.0", Some("true"), Some("v0.11.0")).is_ok(),
+            "matching tag-pinned dispatch"
+        );
+        assert!(
+            validate_release_ref_context("0.11.0", None, Some("main")).is_ok(),
+            "outside GitHub Actions the legacy uploader does not invent a dispatch ref"
+        );
+        for ref_name in [None, Some(""), Some("main"), Some("v0.11.1")] {
+            assert!(
+                validate_release_ref_context("0.11.0", Some("true"), ref_name).is_err(),
+                "GitHub Actions ref {ref_name:?} must not upload for v0.11.0"
+            );
+        }
+    }
 
     #[test]
     fn exact_release_probe_rejects_drafts_and_tag_substitution() {
