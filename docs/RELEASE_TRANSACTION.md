@@ -594,12 +594,12 @@ The source-owned admission step verifies the retained packet bytes and digest,
 resolves the candidate SHA/tree in the exact source checkout, requires the
 notes to bind the first active whitespace-delimited field containing a digit
 in the release-title Markdown heading to the authorized version or tag
-(incidental or struck-through later mentions do not count), rejects absent,
-empty/whitespace-only, unresolved-placeholder, wrong-version/ref, stale, or
-candidate-mismatched notes, and copies the accepted bytes once to
-`ADMITTED_RELEASE_NOTES` through no-clobber output installation (an identical
-rerun is idempotent; differing bytes are rejected rather than replaced,
-including for concurrent admissions).
+(incidental, struck-through, or image-alt later mentions do not count),
+rejects absent, empty/whitespace-only, unresolved-placeholder,
+wrong-version/ref, stale, or candidate-mismatched notes, and copies the
+accepted bytes once to `ADMITTED_RELEASE_NOTES` through no-clobber output
+installation (an identical rerun is idempotent; differing bytes are rejected
+rather than replaced, including for concurrent admissions).
 The source-owned create step revalidates that copy's digest, semantics, and
 release identity immediately before invoking the existing `gh release create`
 transport with `--notes-file -`, passing the exact validated bytes on standard

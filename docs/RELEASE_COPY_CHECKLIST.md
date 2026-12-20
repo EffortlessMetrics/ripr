@@ -59,8 +59,8 @@ not in the public release body.
 - [ ] `cargo xtask github-release-notes admit` accepts the exact notes file
       before `gh release create`. The body binds the first active
       whitespace-delimited field containing a digit in its release-title
-      Markdown heading to the authorized version or tag; incidental or
-      struck-through later mentions do not count. Absent,
+      Markdown heading to the authorized version or tag; incidental,
+      struck-through, or image-alt later mentions do not count. Absent,
       empty/whitespace-only, unresolved-placeholder, wrong-version/ref,
       stale-digest, or candidate-mismatched input is a pre-publication stop,
       not a publish retry.

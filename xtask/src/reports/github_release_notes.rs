@@ -708,6 +708,7 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
     let mut footnote_depth = 0usize;
     let mut excluded_container_depth = 0usize;
     let mut strikethrough_depth = 0usize;
+    let mut image_depth = 0usize;
     for event in Parser::new_ext(text, options) {
         match event {
             Event::Start(Tag::FootnoteDefinition(_)) => footnote_depth += 1,
@@ -731,13 +732,19 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                 return title_text
                     .is_some_and(|heading| markdown_text_binds_version(&heading, version, tag));
             }
-            Event::Start(Tag::Strikethrough) if title_text.is_some() => {
+            Event::Start(Tag::Image { .. }) if title_text.is_some() => {
+                image_depth += 1;
+            }
+            Event::End(TagEnd::Image) if title_text.is_some() => {
+                image_depth = image_depth.saturating_sub(1);
+            }
+            Event::Start(Tag::Strikethrough) if title_text.is_some() && image_depth == 0 => {
                 strikethrough_depth += 1;
             }
-            Event::End(TagEnd::Strikethrough) if title_text.is_some() => {
+            Event::End(TagEnd::Strikethrough) if title_text.is_some() && image_depth == 0 => {
                 strikethrough_depth = strikethrough_depth.saturating_sub(1);
             }
-            Event::InlineHtml(html_fragment) if title_text.is_some() => {
+            Event::InlineHtml(html_fragment) if title_text.is_some() && image_depth == 0 => {
                 match html_struck_tag_delta(&html_fragment) {
                     1 => strikethrough_depth += 1,
                     -1 => strikethrough_depth = strikethrough_depth.saturating_sub(1),
@@ -745,12 +752,16 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                 }
             }
             Event::Text(text_fragment) | Event::Code(text_fragment) => {
-                if let Some(heading) = title_text.as_mut() {
+                if image_depth == 0
+                    && let Some(heading) = title_text.as_mut()
+                {
                     push_heading_text(heading, &text_fragment, strikethrough_depth > 0);
                 }
             }
             Event::SoftBreak | Event::HardBreak => {
-                if let Some(heading) = title_text.as_mut() {
+                if image_depth == 0
+                    && let Some(heading) = title_text.as_mut()
+                {
                     heading.push(' ');
                 }
             }
@@ -1578,6 +1589,10 @@ mod tests {
             "# ripr v0.10.0 (upgrade to v0.11.0)\n\nCompatibility notes.\n".to_string();
         let struck_title_version =
             "# ripr v0.10.0 ~~v0.11.0~~\n\nCompatibility notes.\n".to_string();
+        let image_alt_title_version =
+            "# ripr ![v0.11.0](badge.png) v0.10.0\n\nCompatibility notes.\n".to_string();
+        let alt_only_title_version =
+            "# ripr ![v0.11.0](badge.png)\n\nCompatibility notes.\n".to_string();
         let suffixed_version = good.replace("0.11.0", "0.11.0-hotfix");
         let improperly_formatted_heading = good.replacen("# ripr", "#ripr", 1);
         for (name, notes, authority, expected) in [
@@ -1629,6 +1644,18 @@ mod tests {
                 "struck-title-version",
                 struck_title_version.clone(),
                 authority_json(&sha256_bytes(struck_title_version.as_bytes())),
+                "Markdown heading",
+            ),
+            (
+                "image-alt-title-version",
+                image_alt_title_version.clone(),
+                authority_json(&sha256_bytes(image_alt_title_version.as_bytes())),
+                "Markdown heading",
+            ),
+            (
+                "alt-only-title-version",
+                alt_only_title_version.clone(),
+                authority_json(&sha256_bytes(alt_only_title_version.as_bytes())),
                 "Markdown heading",
             ),
             (
@@ -2714,6 +2741,7 @@ mod tests {
             "# ripr ~~v0.10.0~~ v0.11.0\n\nBody.\n",
             "# ripr <del>v0.10.0</del> v0.11.0\n\nBody.\n",
             "# ripr v0.11.0<del>x </del>(upgrade from v0.10.0)\n\nBody.\n",
+            "# ripr v0.11.0 ![upgrade badge](badge.png)\n\nBody.\n",
             "# ripr v0.11.0\n\n## Upgrading to v0.10.0\n\nBody.\n",
         ] {
             assert!(
@@ -2735,6 +2763,8 @@ mod tests {
             "# ripr ~~v0.11.0~~\n\nBody.\n",
             "# ripr <del>v0.11.0</del>\n\nBody.\n",
             "# ripr v0.11.<del>x </del>0\n\nBody.\n",
+            "# ripr ![v0.11.0](badge.png) v0.10.0\n\nBody.\n",
+            "# ripr ![v0.11.0](badge.png)\n\nBody.\n",
             "> # ripr v0.11.0\n\n# ripr v0.10.0\n",
             "- # ripr v0.11.0\n\n# ripr v0.10.0\n",
             "<!-- # v0.11.0 -->\n# ripr v0.10.0\n",
