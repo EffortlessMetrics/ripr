@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use serde::Deserialize;
@@ -27,6 +28,7 @@ const PACKET_AUTHORITY_ISSUE: u64 = 1469;
 const REQUIRED_COPY_ACCEPTANCE_ISSUES: [u64; 2] = [1466, 1805];
 const RELEASE_REPOSITORY: &str = "EffortlessMetrics/ripr";
 const GITHUB_HOST: &str = "github.com";
+static TEMP_OUTPUT_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 const USAGE: &str = "usage: cargo xtask github-release-notes <admit|create|verify> ...\n  admit --authority <authority.json> --packet <note-packet.json> --notes-file <release-notes.md> --receipt <admission.json> --admitted-notes <admitted-release-notes.md>\n  create --admission <admission.json> --repo <owner/repo>\n  verify --admission <admission.json> --release-json <github-release.json> --tag-object <github-tag-object.sha> --receipt <verification.json>";
 
@@ -95,12 +97,13 @@ fn admit_github_release_notes(args: &[String]) -> Result<(), String> {
         &[&receipt, &admitted_notes],
     )?;
 
+    let admitted_receipt_path = admission_receipt_path(&admitted_notes)?;
     let mut resolver = |candidate_sha: &str| resolve_candidate_tree(candidate_sha);
     let evaluation = evaluate_admission(
         &authority,
         &packet,
         &notes_file,
-        crate::normalize_path(&admitted_notes),
+        admitted_receipt_path,
         &mut resolver,
     );
     write_admission_outputs(&evaluation, &receipt, &admitted_notes)?;
@@ -302,6 +305,24 @@ fn required_field(
         .ok_or_else(|| format!("missing required option `{flag}`\n{usage}"))
 }
 
+fn admission_receipt_path(path: &Path) -> Result<String, String> {
+    let absolute = std::path::absolute(path).map_err(|error| {
+        format!(
+            "resolve admitted release notes path {}: {error}",
+            path.display()
+        )
+    })?;
+    absolute
+        .to_str()
+        .map(str::to_string)
+        .ok_or_else(|| {
+            format!(
+                "admitted release notes path `{}` cannot be represented losslessly in the admission receipt",
+                path.display()
+            )
+        })
+}
+
 fn validate_output_path(path: &Path, label: &str) -> Result<(), String> {
     if path.as_os_str().is_empty()
         || path
@@ -439,7 +460,7 @@ fn evaluate_admission(
                     }
                     if !markdown_heading_binds_version(&text, &authority.version, &authority.tag) {
                         violations.push(format!(
-                            "release notes must contain a Markdown heading naming `{}` or `{}`",
+                            "release notes must bind the release-title Markdown heading to `{}` or `{}`",
                             authority.version, authority.tag
                         ));
                     }
@@ -683,32 +704,39 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
     options.insert(Options::ENABLE_STRIKETHROUGH);
     options.insert(Options::ENABLE_TASKLISTS);
     options.insert(Options::ENABLE_GFM);
-    let mut heading_text = None;
+    let mut title_text = None;
     let mut footnote_depth = 0usize;
+    let mut excluded_container_depth = 0usize;
     for event in Parser::new_ext(text, options) {
         match event {
             Event::Start(Tag::FootnoteDefinition(_)) => footnote_depth += 1,
             Event::End(TagEnd::FootnoteDefinition) => {
                 footnote_depth = footnote_depth.saturating_sub(1);
             }
-            Event::Start(Tag::Heading { .. }) if footnote_depth == 0 => {
-                heading_text = Some(String::new());
+            Event::Start(Tag::BlockQuote(_) | Tag::List(_) | Tag::Item) => {
+                excluded_container_depth += 1;
+            }
+            Event::End(TagEnd::BlockQuote(_) | TagEnd::List(_) | TagEnd::Item) => {
+                excluded_container_depth = excluded_container_depth.saturating_sub(1);
+            }
+            Event::Start(Tag::Heading { .. })
+                if footnote_depth == 0 && excluded_container_depth == 0 && title_text.is_none() =>
+            {
+                title_text = Some(String::new());
             }
             Event::End(TagEnd::Heading(_))
-                if footnote_depth == 0
-                    && heading_text.take().is_some_and(|heading| {
-                        markdown_text_binds_version(&heading, version, tag)
-                    }) =>
+                if footnote_depth == 0 && excluded_container_depth == 0 && title_text.is_some() =>
             {
-                return true;
+                return title_text
+                    .is_some_and(|heading| markdown_text_binds_version(&heading, version, tag));
             }
             Event::Text(text_fragment) | Event::Code(text_fragment) => {
-                if let Some(heading) = heading_text.as_mut() {
+                if let Some(heading) = title_text.as_mut() {
                     heading.push_str(&text_fragment);
                 }
             }
             Event::SoftBreak | Event::HardBreak => {
-                if let Some(heading) = heading_text.as_mut() {
+                if let Some(heading) = title_text.as_mut() {
                     heading.push(' ');
                 }
             }
@@ -789,17 +817,13 @@ fn write_admission_outputs(
             .notes_text
             .as_ref()
             .ok_or_else(|| "admission has no UTF-8 notes to copy".to_string())?;
-        ensure_output_compatible(
+        let receipt_text = pretty_json(&receipt)?;
+        write_bytes_if_compatible(
             admitted_notes_path,
             notes.as_bytes(),
             "admitted release notes",
         )?;
-        let receipt_text = pretty_json(&receipt)?;
-        ensure_output_compatible(receipt_path, receipt_text.as_bytes(), "admission receipt")?;
-        crate::reports::release_server::write_release_server_outputs_transactional(&[
-            (admitted_notes_path, notes.as_str()),
-            (receipt_path, receipt_text.as_str()),
-        ])?;
+        write_bytes_if_compatible(receipt_path, receipt_text.as_bytes(), "admission receipt")?;
     } else {
         let receipt_text = pretty_json(&receipt)?;
         write_bytes_if_compatible(receipt_path, receipt_text.as_bytes(), "admission receipt")?;
@@ -1043,7 +1067,7 @@ fn read_admission_receipt(admission_path: &Path) -> AdmissionReadback {
                                 && !markdown_heading_binds_version(&text, version, tag)
                             {
                                 violations.push(
-                                    "immutable admitted release-notes copy no longer carries a Markdown heading naming its receipt version or tag"
+                                    "immutable admitted release-notes copy no longer binds its release-title Markdown heading to the receipt version or tag"
                                         .to_string(),
                                 );
                             }
@@ -1264,37 +1288,83 @@ fn ensure_output_compatible(path: &Path, bytes: &[u8], label: &str) -> Result<()
 }
 
 fn write_bytes_if_compatible(path: &Path, bytes: &[u8], label: &str) -> Result<(), String> {
-    ensure_output_compatible(path, bytes, label)?;
-    if path.exists() {
-        return Ok(());
+    match fs::read(path) {
+        Ok(existing) if existing == bytes => return Ok(()),
+        Ok(_) => {
+            return Err(format!(
+                "refusing to replace existing {label}; use a fresh packet output"
+            ));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("cannot inspect existing {label}: {error}")),
     }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|error| format!("create {}: {error}", parent.display()))?;
     }
-    match fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-    {
-        Ok(mut file) => {
-            if let Err(error) = file.write_all(bytes) {
-                let _ = fs::remove_file(path);
-                return Err(format!("write {}: {error}", path.display()));
-            }
+    let temporary = write_temporary_output(path, bytes, label)?;
+    match fs::hard_link(&temporary, path) {
+        Ok(()) => {
+            let _ = fs::remove_file(&temporary);
             Ok(())
         }
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let _ = fs::remove_file(&temporary);
             ensure_output_compatible(path, bytes, label)
         }
-        Err(error) => Err(format!("write {}: {error}", path.display())),
+        Err(error) => {
+            let _ = fs::remove_file(&temporary);
+            Err(format!(
+                "install {} without replacement: {error}",
+                path.display()
+            ))
+        }
     }
+}
+
+fn write_temporary_output(path: &Path, bytes: &[u8], label: &str) -> Result<PathBuf, String> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    if path.file_name().is_none() {
+        return Err(format!(
+            "{label} path `{}` does not name a file",
+            path.display()
+        ));
+    }
+    for attempt in 0..100u64 {
+        let counter = TEMP_OUTPUT_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let temporary = parent.join(format!(
+            ".ripr-release-output.{}.{}.{}.tmp",
+            std::process::id(),
+            counter,
+            attempt
+        ));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+        {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+                    let _ = fs::remove_file(&temporary);
+                    return Err(format!("stage {label} in {}: {error}", temporary.display()));
+                }
+                return Ok(temporary);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                return Err(format!("stage {label} in {}: {error}", temporary.display()));
+            }
+        }
+    }
+    Err(format!(
+        "cannot allocate a unique staging path for {label} near {}",
+        path.display()
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::normalize_path;
     use crate::reports::release_server::sha256_bytes;
 
     const VERSION: &str = "0.11.0";
@@ -1394,7 +1464,7 @@ mod tests {
             &authority_path,
             &packet_path,
             &notes_path,
-            normalize_path(&admitted_path),
+            admission_receipt_path(&admitted_path).unwrap_or_default(),
             &mut resolver_ok,
         );
         (evaluation, admitted_path)
@@ -1449,6 +1519,8 @@ mod tests {
         let unresolved_template = good.replace("0.11.0", "<version>");
         let unresolved_spaced_template = good.replace("0.11.0", "{{ version }}");
         let wrong_version = good.replace("0.11.0", "0.10.0");
+        let wrong_title_compatibility_subheading =
+            "# ripr v0.10.0\n\n## Upgrading to v0.11.0\n\nCompatibility notes.\n".to_string();
         let suffixed_version = good.replace("0.11.0", "0.11.0-hotfix");
         let improperly_formatted_heading = good.replacen("# ripr", "#ripr", 1);
         for (name, notes, authority, expected) in [
@@ -1480,6 +1552,14 @@ mod tests {
                 "wrong-version",
                 wrong_version.clone(),
                 authority_json(&sha256_bytes(wrong_version.as_bytes())),
+                "Markdown heading",
+            ),
+            (
+                "wrong-title-compatibility-subheading",
+                wrong_title_compatibility_subheading.clone(),
+                authority_json(&sha256_bytes(
+                    wrong_title_compatibility_subheading.as_bytes(),
+                )),
                 "Markdown heading",
             ),
             (
@@ -1531,7 +1611,7 @@ mod tests {
             &authority_path,
             &packet_path,
             &missing_notes,
-            normalize_path(&root.join("admitted.md")),
+            admission_receipt_path(&root.join("admitted.md")).unwrap_or_default(),
             &mut resolver_ok,
         );
         assert!(
@@ -1554,7 +1634,7 @@ mod tests {
             &authority_path,
             &packet_path,
             &notes_path,
-            normalize_path(&admitted),
+            admission_receipt_path(&admitted).unwrap_or_default(),
             &mut resolver_ok,
         );
         assert!(
@@ -1650,7 +1730,7 @@ mod tests {
             &authority_path,
             &packet_path,
             &notes_path,
-            normalize_path(&admitted),
+            admission_receipt_path(&admitted).unwrap_or_default(),
             &mut wrong_tree,
         );
         assert!(
@@ -1694,7 +1774,7 @@ mod tests {
             &authority_path,
             &packet_path,
             &notes_path,
-            normalize_path(&admitted_path),
+            admission_receipt_path(&admitted_path).unwrap_or_default(),
             &mut resolver_ok,
         );
         assert!(
@@ -1922,7 +2002,7 @@ mod tests {
             &authority_path,
             &packet_path,
             &notes_path,
-            normalize_path(&admitted_path),
+            admission_receipt_path(&admitted_path).unwrap_or_default(),
             &mut resolver_ok,
         );
         assert!(
@@ -2011,7 +2091,7 @@ mod tests {
             &authority_path,
             &packet_path,
             &notes_path,
-            normalize_path(&admitted_path),
+            admission_receipt_path(&admitted_path).unwrap_or_default(),
             &mut resolver_ok,
         );
         assert!(
@@ -2083,7 +2163,7 @@ mod tests {
             &authority_path,
             &packet_path,
             &notes_path,
-            normalize_path(&admitted_path),
+            admission_receipt_path(&admitted_path).unwrap_or_default(),
             &mut resolver_ok,
         );
         assert!(
@@ -2134,7 +2214,7 @@ mod tests {
             &authority_path,
             &packet_path,
             &notes_path,
-            normalize_path(&admitted_path),
+            admission_receipt_path(&admitted_path).unwrap_or_default(),
             &mut resolver_ok,
         );
         assert!(!evaluation.violations.is_empty());
@@ -2271,7 +2351,7 @@ mod tests {
             &authority_path,
             &packet_path,
             &notes_path,
-            normalize_path(&unused_admitted),
+            admission_receipt_path(&unused_admitted).unwrap_or_default(),
             &mut resolver_ok,
         );
         assert!(!evaluation.violations.is_empty());
@@ -2316,6 +2396,215 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_output_writers_do_not_replace_conflicting_bytes() {
+        use std::sync::{Arc, Barrier};
+
+        let root = crate::tests::temp_dir("notes-concurrent-no-clobber-writers");
+        let target = root.join("conflicting.json");
+        let barrier = Arc::new(Barrier::new(2));
+        let (first_result, second_result) = std::thread::scope(|scope| {
+            let first_target = target.clone();
+            let first_barrier = Arc::clone(&barrier);
+            let first = scope.spawn(move || {
+                first_barrier.wait();
+                write_bytes_if_compatible(&first_target, b"first", "test output")
+            });
+            let second_target = target.clone();
+            let second_barrier = Arc::clone(&barrier);
+            let second = scope.spawn(move || {
+                second_barrier.wait();
+                write_bytes_if_compatible(&second_target, b"second", "test output")
+            });
+            (
+                first
+                    .join()
+                    .unwrap_or_else(|_| Err("first writer panicked".to_string())),
+                second
+                    .join()
+                    .unwrap_or_else(|_| Err("second writer panicked".to_string())),
+            )
+        });
+        assert_eq!(
+            [first_result.is_ok(), second_result.is_ok()]
+                .iter()
+                .filter(|success| **success)
+                .count(),
+            1,
+            "exactly one conflicting writer may succeed"
+        );
+        let expected = if first_result.is_ok() {
+            b"first".as_slice()
+        } else {
+            b"second".as_slice()
+        };
+        assert_eq!(
+            fs::read(&target).unwrap_or_default(),
+            expected,
+            "the losing writer must not replace the winning bytes"
+        );
+
+        let identical = root.join("identical.json");
+        let identical_barrier = Arc::new(Barrier::new(2));
+        let (first_result, second_result) = std::thread::scope(|scope| {
+            let first_target = identical.clone();
+            let first_barrier = Arc::clone(&identical_barrier);
+            let first = scope.spawn(move || {
+                first_barrier.wait();
+                write_bytes_if_compatible(&first_target, b"same", "test output")
+            });
+            let second_target = identical.clone();
+            let second_barrier = Arc::clone(&identical_barrier);
+            let second = scope.spawn(move || {
+                second_barrier.wait();
+                write_bytes_if_compatible(&second_target, b"same", "test output")
+            });
+            (
+                first
+                    .join()
+                    .unwrap_or_else(|_| Err("first writer panicked".to_string())),
+                second
+                    .join()
+                    .unwrap_or_else(|_| Err("second writer panicked".to_string())),
+            )
+        });
+        assert!(
+            first_result.is_ok() && second_result.is_ok(),
+            "identical concurrent writes are idempotent"
+        );
+        assert_eq!(fs::read(&identical).unwrap_or_default(), b"same");
+    }
+
+    #[test]
+    fn concurrent_admissions_do_not_clobber_copy_or_receipt() {
+        use std::sync::{Arc, Barrier};
+
+        let first_notes = positive_notes();
+        let second_notes = "# ripr v0.11.0\n\nA distinct static mutation-exposure analyzer update with documented compatibility boundaries.\n\nCompatibility: existing Rust workspace inputs remain within documented static-evidence boundaries.\n".to_string();
+        let (mut first_evaluation, _) = evaluate_positive_or_negative(
+            "notes-concurrent-admission-first-input",
+            first_notes.as_bytes(),
+            &authority_json(&sha256_bytes(first_notes.as_bytes())),
+        );
+        let (mut second_evaluation, _) = evaluate_positive_or_negative(
+            "notes-concurrent-admission-second-input",
+            second_notes.as_bytes(),
+            &authority_json(&sha256_bytes(second_notes.as_bytes())),
+        );
+        assert!(first_evaluation.violations.is_empty());
+        assert!(second_evaluation.violations.is_empty());
+
+        let output_root = crate::tests::temp_dir("notes-concurrent-admission-outputs");
+        let receipt = output_root.join("admission.json");
+        let admitted = output_root.join("admitted.md");
+        first_evaluation.admitted_notes_path =
+            admission_receipt_path(&admitted).unwrap_or_default();
+        second_evaluation.admitted_notes_path =
+            admission_receipt_path(&admitted).unwrap_or_default();
+        let barrier = Arc::new(Barrier::new(2));
+        let (first_result, second_result) = std::thread::scope(|scope| {
+            let first_receipt = receipt.clone();
+            let first_admitted = admitted.clone();
+            let first_barrier = Arc::clone(&barrier);
+            let first_evaluation = &first_evaluation;
+            let first = scope.spawn(move || {
+                first_barrier.wait();
+                write_admission_outputs(first_evaluation, &first_receipt, &first_admitted)
+            });
+            let second_receipt = receipt.clone();
+            let second_admitted = admitted.clone();
+            let second_barrier = Arc::clone(&barrier);
+            let second_evaluation = &second_evaluation;
+            let second = scope.spawn(move || {
+                second_barrier.wait();
+                write_admission_outputs(second_evaluation, &second_receipt, &second_admitted)
+            });
+            (
+                first
+                    .join()
+                    .unwrap_or_else(|_| Err("first admission writer panicked".to_string())),
+                second
+                    .join()
+                    .unwrap_or_else(|_| Err("second admission writer panicked".to_string())),
+            )
+        });
+
+        assert_eq!(
+            [first_result.is_ok(), second_result.is_ok()]
+                .iter()
+                .filter(|success| **success)
+                .count(),
+            1,
+            "exactly one conflicting admission may report success"
+        );
+        let (expected_notes, expected_digest) = if first_result.is_ok() {
+            (&first_notes, sha256_bytes(first_notes.as_bytes()))
+        } else {
+            (&second_notes, sha256_bytes(second_notes.as_bytes()))
+        };
+        assert_eq!(
+            fs::read(&admitted).unwrap_or_default(),
+            expected_notes.as_bytes(),
+            "the losing admission must not replace the admitted notes copy"
+        );
+        let receipt_bytes = fs::read(&receipt).unwrap_or_default();
+        let receipt_json: Value = serde_json::from_slice(&receipt_bytes).unwrap_or(Value::Null);
+        assert_eq!(receipt_json["notes_sha256"], expected_digest);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn admission_receipt_path_preserves_literal_backslashes() {
+        let root = crate::tests::temp_dir("notes-backslash-receipt-path");
+        let path = root.join("literal\\backslash.md");
+        let result = admission_receipt_path(&path);
+        assert!(result.is_ok(), "UTF-8 Unix backslash path must be retained");
+        let receipt_path = result.unwrap_or_default();
+        assert!(Path::new(&receipt_path).is_absolute());
+        assert_eq!(receipt_path, path.to_str().unwrap_or_default());
+        assert!(receipt_path.contains('\\'), "{receipt_path}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn backslash_admitted_copy_round_trips_through_receipt_readback() {
+        let notes = positive_notes();
+        let authority = authority_json(&sha256_bytes(notes.as_bytes()));
+        let (authority_path, packet_path, notes_path, _unused_receipt, _unused_admitted) =
+            admission_fixture(
+                "notes-backslash-roundtrip-input",
+                notes.as_bytes(),
+                &authority,
+            );
+        let output_root = crate::tests::temp_dir("notes-backslash-roundtrip-output");
+        let admitted = output_root.join("literal\\backslash.md");
+        let receipt = output_root.join("admission.json");
+        let receipt_path = admission_receipt_path(&admitted).unwrap_or_default();
+        let evaluation = evaluate_admission(
+            &authority_path,
+            &packet_path,
+            &notes_path,
+            receipt_path.clone(),
+            &mut resolver_ok,
+        );
+        assert!(
+            evaluation.violations.is_empty(),
+            "{:?}",
+            evaluation.violations
+        );
+        assert!(
+            write_admission_outputs(&evaluation, &receipt, &admitted).is_ok(),
+            "write backslash-path admission outputs"
+        );
+        let readback = read_admission_receipt(&receipt);
+        assert_eq!(
+            readback.admitted_notes_path.as_deref(),
+            Some(receipt_path.as_str())
+        );
+        assert_eq!(readback.notes_text.as_deref(), Some(notes.as_str()));
+        assert!(readback.violations.is_empty(), "{:?}", readback.violations);
+    }
+
+    #[test]
     fn markdown_heading_binding_uses_rendered_heading_blocks() {
         for accepted in [
             "# ripr `v0.11.0`\n\nBody.\n",
@@ -2324,6 +2613,7 @@ mod tests {
             "# **ripr v0.11.0**\n\nBody.\n",
             "<!--\n```text\nhidden fence example without a closing fence\n-->\n# ripr v0.11.0\n\nBody.\n",
             "# ripr v0.11.0 <!-- editorial note -->\n\nBody.\n",
+            "# ripr v0.11.0\n\n## Upgrading to v0.10.0\n\nBody.\n",
         ] {
             assert!(
                 markdown_heading_binds_version(accepted, VERSION, TAG),
@@ -2336,6 +2626,9 @@ mod tests {
             "    # v0.11.0\n# v0.10.0\n",
             "- v0.11.0\n---\n",
             "# ripr v0.10.0\n\n| Version | Compatibility |\n| --- | --- |\n| v0.11.0 | supported |\n---\n",
+            "# ripr v0.10.0\n\n## Upgrading to v0.11.0\n\nBody.\n",
+            "> # ripr v0.11.0\n\n# ripr v0.10.0\n",
+            "- # ripr v0.11.0\n\n# ripr v0.10.0\n",
             "<!-- # v0.11.0 -->\n# ripr v0.10.0\n",
             "<div>\n# v0.11.0\n</div>\n# ripr v0.10.0\n",
             "# ripr v0.10.0\n\n[^hidden]: # ripr v0.11.0\n",
@@ -2368,7 +2661,7 @@ mod tests {
             &authority_path,
             &packet_path,
             &notes_path,
-            normalize_path(&admitted_path),
+            admission_receipt_path(&admitted_path).unwrap_or_default(),
             &mut resolver_ok,
         );
         assert!(

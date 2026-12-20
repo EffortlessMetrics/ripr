@@ -9,7 +9,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tar::Builder;
 
-use crate::{command_success_owned, run_output, run_owned};
+use crate::run::{ProcessErrorKind, capture_process_output};
+use crate::{run_output, run_owned};
+
+const SOURCE_RELEASE_REPOSITORY: &str = "EffortlessMetrics/ripr";
 
 pub(crate) fn release_server_archive(args: &[String]) -> Result<(), String> {
     let version = required_release_arg(args, "version", "RAW_VERSION")?;
@@ -329,29 +332,62 @@ pub(crate) fn render_release_server_assembly(
 pub(crate) fn release_upload_assets(args: &[String]) -> Result<(), String> {
     let version = normalize_release_version(&required_release_arg(args, "version", "RAW_VERSION")?);
     let paths = release_server_public_asset_paths(Path::new("dist"), &version)?;
-    release_upload_assets_with_runner(
-        &version,
-        &paths,
-        |args| command_success_owned("gh", args),
-        |args| run_owned("gh", args),
-    )
+    release_upload_assets_with_runner(&version, &paths, published_github_release_exists, |args| {
+        run_owned("gh", args)
+    })
+}
+
+fn published_github_release_exists(tag: &str) -> Result<bool, String> {
+    let args = published_release_probe_args(tag);
+    match capture_process_output("gh", &args, &[]) {
+        Ok(output) => Ok(exact_published_release_state(
+            String::from_utf8_lossy(&output).trim(),
+            tag,
+        )),
+        Err(error) if matches!(error.kind, ProcessErrorKind::Launch) => Err(error.message),
+        Err(_) => Ok(false),
+    }
+}
+
+fn published_release_probe_args(tag: &str) -> Vec<String> {
+    vec![
+        "release".to_string(),
+        "view".to_string(),
+        tag.to_string(),
+        "--repo".to_string(),
+        format!("github.com/{SOURCE_RELEASE_REPOSITORY}"),
+        "--json".to_string(),
+        "tagName,isDraft".to_string(),
+        "--jq".to_string(),
+        "[.tagName, (.isDraft | tostring)] | @tsv".to_string(),
+    ]
+}
+
+fn exact_published_release_state(output: &str, expected_tag: &str) -> bool {
+    let mut fields = output.split('\t');
+    fields.next() == Some(expected_tag) && fields.next() == Some("false") && fields.next().is_none()
 }
 
 fn release_upload_assets_with_runner(
     version: &str,
     paths: &[PathBuf],
-    mut release_exists: impl FnMut(&[String]) -> Result<bool, String>,
+    mut release_exists: impl FnMut(&str) -> Result<bool, String>,
     mut upload: impl FnMut(&[String]) -> Result<(), String>,
 ) -> Result<(), String> {
     let tag = format!("v{version}");
-    let view_args = vec!["release".to_string(), "view".to_string(), tag.clone()];
-    if !release_exists(&view_args)? {
+    if !release_exists(&tag)? {
         return Err(format!(
-            "refusing to upload release assets because GitHub Release `{tag}` does not already exist or could not be verified; create it only through the admitted release-notes runbook (`cargo xtask github-release-notes admit` plus the explicitly authorized `cargo xtask github-release-notes create` step). This uploader never creates a release or substitutes release notes"
+            "refusing to upload release assets because GitHub Release `{tag}` does not already exist as a published non-draft release or could not be verified; create it only through the admitted release-notes runbook (`cargo xtask github-release-notes admit` plus the explicitly authorized `cargo xtask github-release-notes create` step). This uploader never creates a release or substitutes release notes"
         ));
     }
 
-    let mut upload_args = vec!["release".to_string(), "upload".to_string(), tag];
+    let mut upload_args = vec![
+        "release".to_string(),
+        "upload".to_string(),
+        tag,
+        "--repo".to_string(),
+        format!("github.com/{SOURCE_RELEASE_REPOSITORY}"),
+    ];
     for path in paths {
         upload_args.push(path.to_string_lossy().to_string());
     }
@@ -1361,8 +1397,27 @@ pub(crate) fn read_trimmed(path: &Path) -> Result<String, String> {
 
 #[cfg(test)]
 mod upload_assets_tests {
-    use super::release_upload_assets_with_runner;
+    use super::{
+        exact_published_release_state, published_release_probe_args,
+        release_upload_assets_with_runner,
+    };
     use std::path::PathBuf;
+
+    #[test]
+    fn exact_release_probe_rejects_drafts_and_tag_substitution() {
+        let probe = published_release_probe_args("v0.11.0");
+        assert_eq!(probe[0..3], ["release", "view", "v0.11.0"]);
+        assert!(probe.contains(&"--repo".to_string()));
+        assert!(probe.contains(&"github.com/EffortlessMetrics/ripr".to_string()));
+        assert!(probe.contains(&"tagName,isDraft".to_string()));
+        assert!(exact_published_release_state("v0.11.0\tfalse", "v0.11.0"));
+        for rejected in ["v0.11.0\ttrue", "v0.11.1\tfalse", "v0.11.0\tfalse\textra"] {
+            assert!(
+                !exact_published_release_state(rejected, "v0.11.0"),
+                "release probe must reject {rejected:?}"
+            );
+        }
+    }
 
     #[test]
     fn missing_or_unverified_release_refuses_before_upload() {
@@ -1400,7 +1455,16 @@ mod upload_assets_tests {
         );
         assert!(upload_args.is_some(), "upload transport did not run");
         let upload_args = upload_args.unwrap_or_else(Vec::new);
-        assert_eq!(upload_args[0..3], ["release", "upload", "v0.11.0"]);
+        assert_eq!(
+            upload_args[0..5],
+            [
+                "release",
+                "upload",
+                "v0.11.0",
+                "--repo",
+                "github.com/EffortlessMetrics/ripr"
+            ]
+        );
         assert!(upload_args.contains(&"--clobber".to_string()));
         assert!(!upload_args.contains(&"create".to_string()));
     }

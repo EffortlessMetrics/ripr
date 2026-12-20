@@ -57,8 +57,8 @@ not in the public release body.
       prerelease state, `#1466`/`#1805` acceptance, and substantive
       shipped-product/compatibility/non-claims rows.
 - [ ] `cargo xtask github-release-notes admit` accepts the exact notes file
-      before `gh release create`. The body carries a Markdown heading naming
-      the authorized version or tag. Absent, empty/whitespace-only,
+      before `gh release create`. The body binds its release-title Markdown
+      heading to the authorized version or tag. Absent, empty/whitespace-only,
       unresolved-placeholder, wrong-version/ref, stale-digest, or
       candidate-mismatched input is a pre-publication stop, not a publish
       retry.
