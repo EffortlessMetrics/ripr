@@ -927,26 +927,85 @@ fn inline_html_is_suppressed_container(fragment: &str) -> bool {
 }
 
 fn inline_html_opening_has_suppressing_attribute(fragment: &str) -> bool {
-    let tag = fragment.trim().to_ascii_lowercase();
-    if !tag.starts_with('<') || tag.starts_with("</") {
+    let tag = fragment.trim();
+    if !inline_html_is_element_tag(tag) || tag.starts_with("</") {
         return false;
     }
-    if !tag
-        .as_bytes()
-        .get(1)
-        .is_some_and(|byte| byte.is_ascii_alphabetic())
+    let bytes = tag.as_bytes();
+    let mut index = 1usize;
+    while bytes
+        .get(index)
+        .is_some_and(|byte| !byte.is_ascii_whitespace() && *byte != b'/' && *byte != b'>')
     {
-        return false;
+        index += 1;
     }
-    tag.split_whitespace().skip(1).any(|attribute| {
-        let attribute = attribute.trim_matches(|character: char| {
-            character == '/' || character == '>' || character.is_whitespace()
-        });
-        attribute == "hidden"
-            || attribute.starts_with("hidden=")
-            || attribute == "style"
-            || attribute.starts_with("style=")
-    })
+    loop {
+        while bytes
+            .get(index)
+            .is_some_and(|byte| byte.is_ascii_whitespace())
+        {
+            index += 1;
+        }
+        let Some(byte) = bytes.get(index).copied() else {
+            return false;
+        };
+        if byte == b'>' {
+            return false;
+        }
+        if byte == b'/' {
+            index += 1;
+            continue;
+        }
+        let name_start = index;
+        while bytes.get(index).is_some_and(|byte| {
+            !byte.is_ascii_whitespace() && *byte != b'=' && *byte != b'>' && *byte != b'/'
+        }) {
+            index += 1;
+        }
+        if index == name_start {
+            index += 1;
+            continue;
+        }
+        let name = &tag[name_start..index];
+        while bytes
+            .get(index)
+            .is_some_and(|byte| byte.is_ascii_whitespace())
+        {
+            index += 1;
+        }
+        if bytes.get(index) == Some(&b'=') {
+            index += 1;
+            while bytes
+                .get(index)
+                .is_some_and(|byte| byte.is_ascii_whitespace())
+            {
+                index += 1;
+            }
+            match bytes.get(index).copied() {
+                Some(quote @ (b'"' | b'\'')) => {
+                    index += 1;
+                    while bytes.get(index).is_some_and(|byte| *byte != quote) {
+                        index += 1;
+                    }
+                    if bytes.get(index) == Some(&quote) {
+                        index += 1;
+                    }
+                }
+                Some(_) => {
+                    while bytes
+                        .get(index)
+                        .is_some_and(|byte| !byte.is_ascii_whitespace() && *byte != b'>')
+                    {
+                        index += 1;
+                    }
+                }
+                None => {}
+            }
+        }
+        if name.eq_ignore_ascii_case("hidden") || name.eq_ignore_ascii_case("style") {
+            return true;
+        }
+    }
 }
 
 fn inline_html_is_void_element_name(name: &str) -> bool {
@@ -1766,6 +1825,8 @@ mod tests {
             "# ripr v0.11.~~x~~0\n\nCompatibility notes.\n".to_string();
         let svg_tooltip_title_version =
             "# ripr <svg><title>v0.11.0</title></svg>v0.10.0\n\nCompatibility notes.\n".to_string();
+        let quoted_hidden_tooltip_version =
+            "# ripr <span title=\"tooltip hidden \">v0.10.0</span> (upgrade to v0.11.0)\n\nCompatibility notes.\n".to_string();
         let suffixed_version = good.replace("0.11.0", "0.11.0-hotfix");
         let improperly_formatted_heading = good.replacen("# ripr", "#ripr", 1);
         for (name, notes, authority, expected) in [
@@ -1859,6 +1920,12 @@ mod tests {
                 "svg-tooltip-title-version",
                 svg_tooltip_title_version.clone(),
                 authority_json(&sha256_bytes(svg_tooltip_title_version.as_bytes())),
+                "Markdown heading",
+            ),
+            (
+                "quoted-hidden-tooltip-version",
+                quoted_hidden_tooltip_version.clone(),
+                authority_json(&sha256_bytes(quoted_hidden_tooltip_version.as_bytes())),
                 "Markdown heading",
             ),
             (
@@ -2946,6 +3013,7 @@ mod tests {
             "# ripr v0.11.0<del>x </del>(upgrade from v0.10.0)\n\nBody.\n",
             "# ripr v0.11.0 ![upgrade badge](badge.png)\n\nBody.\n",
             "# ripr v0.11.0![upgrade badge](badge.png)\n\nBody.\n",
+            "# ripr <span title=\"tooltip hidden \">v0.11.0</span>\n\nBody.\n",
             "# ripr v0.11.0\n\n## Upgrading to v0.10.0\n\nBody.\n",
         ] {
             assert!(
@@ -2982,6 +3050,7 @@ mod tests {
             "# ripr <span hidden>v0.11.0</span>v0.10.0\n\nBody.\n",
             "# ripr <span style=\"display:none\">v0.11.0</span>v0.10.0\n\nBody.\n",
             "# ripr <span hidden><span></span>v0.11.0</span>v0.10.0\n\nBody.\n",
+            "# ripr <span title=\"tooltip hidden \">v0.10.0</span> (upgrade to v0.11.0)\n\nBody.\n",
             "# ripr v0.11.[^note]0\n\nBody.\n\n[^note]: editorial note\n",
             "> # ripr v0.11.0\n\n# ripr v0.10.0\n",
             "- # ripr v0.11.0\n\n# ripr v0.10.0\n",
