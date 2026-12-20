@@ -767,13 +767,11 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                 let suppressed_container = inline_html_is_suppressed_container(&html_fragment);
                 let mut active_html = false;
                 if closing {
-                    if suppressed_container {
-                        if suppressed_html_tags
-                            .last()
-                            .is_some_and(|open| open.eq_ignore_ascii_case(tag_name))
-                        {
-                            suppressed_html_tags.pop();
-                        }
+                    if suppressed_html_tags
+                        .last()
+                        .is_some_and(|open| open.eq_ignore_ascii_case(tag_name))
+                    {
+                        suppressed_html_tags.pop();
                     } else if suppressed_html_tags.is_empty() {
                         active_html = true;
                     }
@@ -896,10 +894,44 @@ fn inline_html_is_suppressed_container(fragment: &str) -> bool {
     [
         "script", "style", "template", "noscript", "noembed", "noframes", "title", "details",
         "dialog", "iframe", "object", "video", "audio", "canvas", "picture", "svg", "math",
-        "button", "select", "textarea", "applet", "frameset",
+        "button", "select", "textarea", "meter", "progress", "applet", "frameset",
     ]
     .iter()
     .any(|container| name.eq_ignore_ascii_case(container))
+        || (inline_html_opening_has_suppressing_attribute(fragment)
+            && !inline_html_is_void_element_name(name))
+}
+
+fn inline_html_opening_has_suppressing_attribute(fragment: &str) -> bool {
+    let tag = fragment.trim().to_ascii_lowercase();
+    if !tag.starts_with('<') || tag.starts_with("</") {
+        return false;
+    }
+    if !tag
+        .as_bytes()
+        .get(1)
+        .is_some_and(|byte| byte.is_ascii_alphabetic())
+    {
+        return false;
+    }
+    tag.split_whitespace().skip(1).any(|attribute| {
+        let attribute = attribute.trim_matches(|character: char| {
+            character == '/' || character == '>' || character.is_whitespace()
+        });
+        attribute == "hidden"
+            || attribute.starts_with("hidden=")
+            || attribute == "style"
+            || attribute.starts_with("style=")
+    })
+}
+
+fn inline_html_is_void_element_name(name: &str) -> bool {
+    [
+        "area", "base", "basefont", "bgsound", "br", "col", "embed", "frame", "hr", "img", "input",
+        "keygen", "link", "meta", "param", "source", "track", "wbr",
+    ]
+    .iter()
+    .any(|void| name.eq_ignore_ascii_case(void))
 }
 
 fn inline_html_suppressed_container_self_closes(fragment: &str) -> bool {
@@ -2922,6 +2954,9 @@ mod tests {
             "# ripr <svg><title>v0.11.0</title></svg>v0.10.0\n\nBody.\n",
             "# ripr <script>v0.11.0</script>v0.10.0\n\nBody.\n",
             "# ripr <details>v0.11.0</details>v0.10.0\n\nBody.\n",
+            "# ripr <progress>v0.11.0</progress>v0.10.0\n\nBody.\n",
+            "# ripr <span hidden>v0.11.0</span>v0.10.0\n\nBody.\n",
+            "# ripr <span style=\"display:none\">v0.11.0</span>v0.10.0\n\nBody.\n",
             "# ripr v0.11.[^note]0\n\nBody.\n\n[^note]: editorial note\n",
             "> # ripr v0.11.0\n\n# ripr v0.10.0\n",
             "- # ripr v0.11.0\n\n# ripr v0.10.0\n",
