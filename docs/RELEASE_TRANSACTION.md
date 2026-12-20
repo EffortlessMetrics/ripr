@@ -597,7 +597,8 @@ in the release-title Markdown heading to the authorized version or tag
 (incidental, struck-through, or image-alt later mentions do not count;
 inactive struck-through regions and non-text inline objects such as images,
 embedded HTML, footnote references, and hard breaks delimit fields rather
-than joining adjacent text fragments),
+than joining adjacent text fragments; hidden or embedded HTML container
+contents are not active title text),
 rejects absent, empty/whitespace-only, unresolved-placeholder,
 wrong-version/ref, stale, or candidate-mismatched notes, and copies the
 accepted bytes once to `ADMITTED_RELEASE_NOTES` through no-clobber output
