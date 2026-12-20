@@ -1276,13 +1276,12 @@ fn write_json_receipt(path: &Path, value: &Value) -> Result<(), String> {
     write_bytes_if_compatible(path, text.as_bytes(), "JSON receipt")
 }
 
-fn ensure_output_compatible(path: &Path, bytes: &[u8], label: &str) -> Result<(), String> {
+fn verify_existing_output_compatible(path: &Path, bytes: &[u8], label: &str) -> Result<(), String> {
     match fs::read(path) {
         Ok(existing) if existing == bytes => Ok(()),
         Ok(_) => Err(format!(
             "refusing to replace existing {label}; use a fresh packet output"
         )),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(format!("cannot inspect existing {label}: {error}")),
     }
 }
@@ -1310,7 +1309,7 @@ fn write_bytes_if_compatible(path: &Path, bytes: &[u8], label: &str) -> Result<(
         }
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             let _ = fs::remove_file(&temporary);
-            ensure_output_compatible(path, bytes, label)
+            verify_existing_output_compatible(path, bytes, label)
         }
         Err(error) => {
             let _ = fs::remove_file(&temporary);
