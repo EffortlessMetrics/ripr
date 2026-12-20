@@ -14,8 +14,12 @@ Use:
 Manual dispatch:
 
 ```bash
-gh workflow run release-server-binaries.yml -f version=0.8.0
+gh workflow run release-server-binaries.yml --repo github.com/EffortlessMetrics/ripr --ref v0.8.0 -f version=0.8.0
 ```
+
+The `--ref` pins the checkout to the already selected release tag; use the
+verified tag-pinned dispatch in `docs/RELEASE_TRANSACTION.md` for an actual
+release transaction.
 
 The workflow builds:
 
@@ -129,11 +133,22 @@ Current development `alpha.2` metadata cannot stand in for a final suffix-free
 product checkout.
 
 The legacy `release-upload-assets` CLI stops channel-suffixed inputs **before**
-calling GitHub. Repairing producer placement transport does not make that
-opportunistic create/clobber uploader an RC publisher. Exact RC event authority,
-validated subjects and publication transport remain #1631/#1644/#1646 work.
-Existing explicit product producer invocations and stable upload behavior remain
-unchanged. Do not use the publication workflow as qualification proof.
+calling GitHub. It never creates a GitHub Release: a missing, draft,
+tag-mismatched, or otherwise unverifiable release is a fail-closed publication
+stop because release creation must come from the admitted release-notes runbook
+(the `github-release-notes admit` xtask step, then the explicitly authorized
+`github-release-notes create` transport step).
+Once the exact published non-draft release already exists, the legacy stable
+asset upload behavior (including `--clobber` for its validated asset set) is
+unchanged. The workflow upload job runs only for explicit `workflow_dispatch`
+execution: a tag push may still build and attest subjects, but it cannot create
+or upload to a missing or draft Release. Before upload, the dispatch ref must
+also be the exact `v<version>` tag selected for upload. The workflow itself
+proves only that the exact published non-draft Release exists; the authorized
+runbook orders the explicit dispatch after byte-exact public body verification.
+Exact RC event authority, validated subjects and publication transport remain
+#1631/#1644/#1646 work. Do not use the publication workflow as qualification
+proof.
 
 ## Final server subject preparation (nonpublishing)
 

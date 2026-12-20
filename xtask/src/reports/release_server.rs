@@ -9,7 +9,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tar::Builder;
 
-use crate::{command_success_owned, run_output, run_owned};
+use crate::run::{ProcessErrorKind, capture_process_output};
+use crate::{run_output, run_owned};
+
+const SOURCE_RELEASE_REPOSITORY: &str = "EffortlessMetrics/ripr";
 
 pub(crate) fn release_server_archive(args: &[String]) -> Result<(), String> {
     let version = required_release_arg(args, "version", "RAW_VERSION")?;
@@ -328,29 +331,99 @@ pub(crate) fn render_release_server_assembly(
 
 pub(crate) fn release_upload_assets(args: &[String]) -> Result<(), String> {
     let version = normalize_release_version(&required_release_arg(args, "version", "RAW_VERSION")?);
+    validate_github_actions_release_ref(&version)?;
+    let paths = release_server_public_asset_paths(Path::new("dist"), &version)?;
+    release_upload_assets_with_runner(&version, &paths, published_github_release_exists, |args| {
+        run_owned("gh", args)
+    })
+}
+
+fn validate_github_actions_release_ref(version: &str) -> Result<(), String> {
+    validate_release_ref_context(
+        version,
+        std::env::var("GITHUB_ACTIONS").ok().as_deref(),
+        std::env::var("GITHUB_REF").ok().as_deref(),
+    )
+}
+
+fn validate_release_ref_context(
+    version: &str,
+    github_actions: Option<&str>,
+    github_ref: Option<&str>,
+) -> Result<(), String> {
+    if github_actions != Some("true") {
+        return Ok(());
+    }
+    let github_ref = github_ref
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            "GitHub Actions release asset upload is missing GITHUB_REF and cannot bind the dispatch checkout to its release tag".to_string()
+        })?;
+    let expected = format!("refs/tags/v{version}");
+    if github_ref != expected {
+        return Err(format!(
+            "refusing release asset upload from GitHub Actions ref `{github_ref}`; dispatch must pin exact release tag `{expected}`"
+        ));
+    }
+    Ok(())
+}
+
+fn published_github_release_exists(tag: &str) -> Result<bool, String> {
+    let args = published_release_probe_args(tag);
+    match capture_process_output("gh", &args, &[]) {
+        Ok(output) => Ok(exact_published_release_state(
+            String::from_utf8_lossy(&output).trim(),
+            tag,
+        )),
+        Err(error) if matches!(error.kind, ProcessErrorKind::Launch) => Err(error.message),
+        Err(_) => Ok(false),
+    }
+}
+
+fn published_release_probe_args(tag: &str) -> Vec<String> {
+    vec![
+        "release".to_string(),
+        "view".to_string(),
+        tag.to_string(),
+        "--repo".to_string(),
+        format!("github.com/{SOURCE_RELEASE_REPOSITORY}"),
+        "--json".to_string(),
+        "tagName,isDraft".to_string(),
+        "--jq".to_string(),
+        "[.tagName, (.isDraft | tostring)] | @tsv".to_string(),
+    ]
+}
+
+fn exact_published_release_state(output: &str, expected_tag: &str) -> bool {
+    let mut fields = output.split('\t');
+    fields.next() == Some(expected_tag) && fields.next() == Some("false") && fields.next().is_none()
+}
+
+fn release_upload_assets_with_runner(
+    version: &str,
+    paths: &[PathBuf],
+    mut release_exists: impl FnMut(&str) -> Result<bool, String>,
+    mut upload: impl FnMut(&[String]) -> Result<(), String>,
+) -> Result<(), String> {
     let tag = format!("v{version}");
-    if !command_success_owned(
-        "gh",
-        &["release".to_string(), "view".to_string(), tag.clone()],
-    )? {
-        run_owned(
-            "gh",
-            &[
-                "release".to_string(),
-                "create".to_string(),
-                tag.clone(),
-                "--title".to_string(),
-                format!("ripr {version}"),
-            ],
-        )?;
+    if !release_exists(&tag)? {
+        return Err(format!(
+            "refusing to upload release assets because GitHub Release `{tag}` does not already exist as a published non-draft release or could not be verified; create it only through the admitted release-notes runbook (`cargo xtask github-release-notes admit` plus the explicitly authorized `cargo xtask github-release-notes create` step). This uploader never creates a release or substitutes release notes"
+        ));
     }
 
-    let mut upload_args = vec!["release".to_string(), "upload".to_string(), tag];
-    for path in release_server_public_asset_paths(Path::new("dist"), &version)? {
+    let mut upload_args = vec![
+        "release".to_string(),
+        "upload".to_string(),
+        tag,
+        "--repo".to_string(),
+        format!("github.com/{SOURCE_RELEASE_REPOSITORY}"),
+    ];
+    for path in paths {
         upload_args.push(path.to_string_lossy().to_string());
     }
     upload_args.push("--clobber".to_string());
-    run_owned("gh", &upload_args)
+    upload(&upload_args)
 }
 
 pub(crate) fn release_server_public_asset_paths(
@@ -1351,4 +1424,103 @@ pub(crate) fn read_trimmed(path: &Path) -> Result<String, String> {
     fs::read_to_string(path)
         .map(|text| text.trim().to_string())
         .map_err(|err| format!("failed to read {}: {err}", path.display()))
+}
+
+#[cfg(test)]
+mod upload_assets_tests {
+    use super::{
+        exact_published_release_state, published_release_probe_args,
+        release_upload_assets_with_runner, validate_release_ref_context,
+    };
+    use std::path::PathBuf;
+
+    #[test]
+    fn github_actions_upload_binds_dispatch_ref_to_exact_release_tag() {
+        assert!(
+            validate_release_ref_context("0.11.0", Some("true"), Some("refs/tags/v0.11.0")).is_ok(),
+            "matching tag-pinned dispatch"
+        );
+        assert!(
+            validate_release_ref_context("0.11.0", None, Some("refs/heads/main")).is_ok(),
+            "outside GitHub Actions the legacy uploader does not invent a dispatch ref"
+        );
+        for github_ref in [
+            None,
+            Some(""),
+            Some("refs/heads/v0.11.0"),
+            Some("refs/heads/main"),
+            Some("refs/tags/v0.11.1"),
+        ] {
+            assert!(
+                validate_release_ref_context("0.11.0", Some("true"), github_ref).is_err(),
+                "GitHub Actions ref {github_ref:?} must not upload for v0.11.0"
+            );
+        }
+    }
+
+    #[test]
+    fn exact_release_probe_rejects_drafts_and_tag_substitution() {
+        let probe = published_release_probe_args("v0.11.0");
+        assert_eq!(probe[0..3], ["release", "view", "v0.11.0"]);
+        assert!(probe.contains(&"--repo".to_string()));
+        assert!(probe.contains(&"github.com/EffortlessMetrics/ripr".to_string()));
+        assert!(probe.contains(&"tagName,isDraft".to_string()));
+        assert!(exact_published_release_state("v0.11.0\tfalse", "v0.11.0"));
+        for rejected in ["v0.11.0\ttrue", "v0.11.1\tfalse", "v0.11.0\tfalse\textra"] {
+            assert!(
+                !exact_published_release_state(rejected, "v0.11.0"),
+                "release probe must reject {rejected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn missing_or_unverified_release_refuses_before_upload() {
+        let mut upload_attempted = false;
+        let result = release_upload_assets_with_runner(
+            "0.11.0",
+            &[PathBuf::from("dist/asset.tar.gz")],
+            |_| Ok(false),
+            |_| {
+                upload_attempted = true;
+                Ok(())
+            },
+        );
+        assert!(result.is_err(), "missing release must refuse asset upload");
+        let error = result.err().unwrap_or_else(|| "missing error".to_string());
+        assert!(error.contains("never creates a release"), "{error}");
+        assert!(!upload_attempted);
+    }
+
+    #[test]
+    fn existing_release_uploads_assets_without_create() {
+        let mut upload_args = None;
+        let result = release_upload_assets_with_runner(
+            "0.11.0",
+            &[PathBuf::from("dist/asset.tar.gz")],
+            |_| Ok(true),
+            |args| {
+                upload_args = Some(args.to_vec());
+                Ok(())
+            },
+        );
+        assert!(
+            result.is_ok(),
+            "existing release should accept asset upload"
+        );
+        assert!(upload_args.is_some(), "upload transport did not run");
+        let upload_args = upload_args.unwrap_or_else(Vec::new);
+        assert_eq!(
+            upload_args[0..5],
+            [
+                "release",
+                "upload",
+                "v0.11.0",
+                "--repo",
+                "github.com/EffortlessMetrics/ripr"
+            ]
+        );
+        assert!(upload_args.contains(&"--clobber".to_string()));
+        assert!(!upload_args.contains(&"create".to_string()));
+    }
 }
