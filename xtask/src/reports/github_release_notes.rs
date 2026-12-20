@@ -800,11 +800,7 @@ fn markdown_heading_binds_version(text: &str, version: &str, tag: &str) -> bool 
                     } else if suppressed_html_stack.is_empty() {
                         active_html = true;
                     }
-                } else if !suppressed_html_stack.is_empty() {
-                    if inline_html_opens_container(&html_fragment) {
-                        suppressed_html_stack.push(tag_name.to_ascii_lowercase());
-                    }
-                } else if suppressed_container {
+                } else if !suppressed_html_stack.is_empty() || suppressed_container {
                     if inline_html_opens_container(&html_fragment) {
                         suppressed_html_stack.push(tag_name.to_ascii_lowercase());
                     }
