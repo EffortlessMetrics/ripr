@@ -885,6 +885,7 @@ fn inline_html_is_field_boundary(fragment: &str) -> bool {
     [
         "img", "picture", "source", "video", "audio", "track", "svg", "canvas", "iframe", "object",
         "embed", "input", "button", "select", "textarea", "meter", "progress", "math", "br", "hr",
+        "applet", "frame",
     ]
     .iter()
     .any(|boundary| name.eq_ignore_ascii_case(boundary))
@@ -893,8 +894,9 @@ fn inline_html_is_field_boundary(fragment: &str) -> bool {
 fn inline_html_is_suppressed_container(fragment: &str) -> bool {
     let name = inline_html_tag_name(fragment);
     [
-        "script", "style", "template", "noscript", "iframe", "object", "video", "audio", "canvas",
-        "picture", "svg", "math", "button", "select", "textarea",
+        "script", "style", "template", "noscript", "noembed", "noframes", "title", "details",
+        "dialog", "iframe", "object", "video", "audio", "canvas", "picture", "svg", "math",
+        "button", "select", "textarea", "applet", "frameset",
     ]
     .iter()
     .any(|container| name.eq_ignore_ascii_case(container))
@@ -2919,6 +2921,7 @@ mod tests {
             "# ripr v0.11.<svg viewBox=\"0 0 1 1\"></svg>0\n\nBody.\n",
             "# ripr <svg><title>v0.11.0</title></svg>v0.10.0\n\nBody.\n",
             "# ripr <script>v0.11.0</script>v0.10.0\n\nBody.\n",
+            "# ripr <details>v0.11.0</details>v0.10.0\n\nBody.\n",
             "# ripr v0.11.[^note]0\n\nBody.\n\n[^note]: editorial note\n",
             "> # ripr v0.11.0\n\n# ripr v0.10.0\n",
             "- # ripr v0.11.0\n\n# ripr v0.10.0\n",
